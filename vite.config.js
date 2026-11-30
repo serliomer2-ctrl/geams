@@ -8,4 +8,6 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
+  // GitHub Pages "Deploy from a branch" → main / docs klasöründen yayınlanır.
+  build: { outDir: 'docs', emptyOutDir: true },
 });

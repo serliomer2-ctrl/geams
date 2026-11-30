@@ -24,11 +24,11 @@ Kendi sunucunuz gerekmez: statik dosya olarak GitHub Pages, Vercel veya Netlify'
 ## Klasör yapısı
 
 ```
-├── .github/workflows/deploy.yml   # GitHub Pages otomatik yayın
 ├── .env.example                   # İsteğe bağlı TURN / PeerJS sunucu ayarları
 ├── index.html
 ├── package.json
 ├── vite.config.js                 # base: './' → her alt dizinde çalışır
+├── docs/                          # Derlenmiş site (GitHub Pages buradan yayınlar)
 ├── public/favicon.svg
 └── src/
     ├── main.jsx
@@ -60,15 +60,14 @@ npm run dev
 `http://localhost:5173` adresini iki farklı sekmede açıp test edebilirsiniz (localhost güvenli bağlam sayılır).
 Telefondan test için HTTPS gerekir — en kolayı yayınlamaktır.
 
-## Yayınlama
+## Yayınlama (GitHub Pages — branch'tan)
 
-### GitHub Pages (önerilen)
-1. Bu dosyaları reponuzun `main` dalına gönderin.
-2. GitHub'da **Settings → Pages → Build and deployment → Source: GitHub Actions** seçin.
-3. Her push'ta `.github/workflows/deploy.yml` derleyip yayınlar. Adres: `https://<kullanıcı>.github.io/<repo>/`
+Derlenmiş site `docs/` klasöründe repoda durur, Actions gerekmez.
 
-### Vercel / Netlify
-Repoyu içe aktarın. Build komutu `npm run build`, çıktı klasörü `dist`. Ek ayar gerekmez.
+1. GitHub → **Settings → Pages → Source: Deploy from a branch** → Branch: `main`, klasör: `/docs` → **Save**.
+2. Kodda değişiklik yaptığınızda `npm run build` çalıştırıp `docs/` klasörüyle birlikte commit/push edin.
+
+Vercel / Netlify: build komutu `npm run build`, çıktı klasörü `docs`.
 
 ## Mimari: sunucu olmadan nasıl buluşuyoruz?
 
@@ -86,14 +85,11 @@ Repoyu içe aktarın. Build komutu `npm run build`, çıktı klasörü `dist`. E
 
 ## Özel alan adı (GoDaddy)
 
-GoDaddy → **Alan adlarım → DNS → DNS Kayıtları**:
+GoDaddy DNS'e tek kayıt yeterli:
 
 | Tür | Ad | Değer |
 |---|---|---|
-| A | @ | 185.199.108.153 |
-| A | @ | 185.199.109.153 |
-| A | @ | 185.199.110.153 |
-| A | @ | 185.199.111.153 |
 | CNAME | www | serliomer2-ctrl.github.io |
 
-GoDaddy'nin varsayılan `@` A kaydını ("Parked") silin. Sonra GitHub → **Settings → Pages → Custom domain** alanına alan adınızı yazın ve **Enforce HTTPS**'i işaretleyin (kamera/mikrofon yalnızca HTTPS'te çalışır).
+GitHub → **Settings → Pages → Custom domain**: `www.alanadiniz.com` → Save → **Enforce HTTPS** işaretle.
+`public/CNAME` dosyasına da alan adını yazın (ör. `www.alanadiniz.com`), yoksa her `npm run build` bu ayarı siler.
