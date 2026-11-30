@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --color-meet-bg: #111315;
+  --color-meet-surface: #1e2023;
+  --color-meet-tile: #2a2d31;
+  --color-meet-hover: #33363b;
+  --color-meet-border: #3c4043;
+  --color-meet-blue: #8ab4f8;
+  --color-meet-accent: #1a73e8;
+  --color-meet-red: #ea4335;
+  --font-sans: "Google Sans", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-meet-bg);
+  color: #e8eaed;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+/* İnce kaydırma çubukları */
+.thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: #5f6368; border-radius: 8px; }
+.thin-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Konuşan kişi çerçevesi */
+.speaking-ring {
+  box-shadow: 0 0 0 3px #8ab4f8, 0 0 24px 2px rgba(138, 180, 248, 0.45);
+}
+
+/* Uçan emoji tepkileri */
+@keyframes float-up {
+  0%   { transform: translate(0, 0) scale(0.6); opacity: 0; }
+  10%  { transform: translate(0, -40px) scale(1.15); opacity: 1; }
+  50%  { transform: translate(var(--drift), -45vh) scale(1); opacity: 1; }
+  100% { transform: translate(calc(var(--drift) * -1), -85vh) scale(0.9); opacity: 0; }
+}
+.reaction-float { animation: float-up 4s ease-out forwards; }
+
+@keyframes pop-in {
+  from { transform: translateY(8px) scale(0.97); opacity: 0; }
+  to   { transform: translateY(0) scale(1); opacity: 1; }
+}
+.pop-in { animation: pop-in 0.18s ease-out; }
+
+@keyframes hand-wave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  75% { transform: rotate(14deg); }
+}
+.hand-wave { animation: hand-wave 1.2s ease-in-out infinite; transform-origin: 70% 90%; }
+
+video::-webkit-media-controls { display: none !important; }
