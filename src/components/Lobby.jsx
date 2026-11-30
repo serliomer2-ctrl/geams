@@ -194,7 +194,7 @@ export default function Lobby({ initialRoom, onJoin, notice }) {
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-meet-accent">
             <VideoIcon size={20} className="text-white" />
           </span>
-          Geams <span className="text-white/50">Meet</span>
+          Geams
         </div>
         <div className="hidden items-center gap-2 text-sm text-white/50 sm:flex">
           <ShieldCheck size={16} /> Uçtan uca şifreli P2P (WebRTC)

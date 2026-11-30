@@ -1,4 +1,4 @@
-# Geams Meet — Sunucusuz Google Meet / Teams Klonu
+# Geams — Sunucusuz Görüntülü Toplantı
 
 Tarayıcıdan tarayıcıya **gerçek** canlı ses, video, ekran paylaşımı, sohbet, el kaldırma ve emoji tepkileri.
 Kendi sunucunuz gerekmez: statik dosya olarak GitHub Pages, Vercel veya Netlify'da çalışır.
@@ -83,3 +83,17 @@ Repoyu içe aktarın. Build komutu `npm run build`, çıktı klasörü `dist`. E
 - **TURN:** Aynı ağdaki ya da çoğu ev ağındaki cihazlar STUN ile bağlanır. Bazı mobil operatörler ve kurumsal ağlar (simetrik NAT) TURN sunucusu ister; bilgileri `.env.example`'daki gibi verebilirsiniz (GitHub Actions'ta repo *variables/secrets* olarak).
 - **Ekran paylaşımı** mobil tarayıcıların çoğunda desteklenmez; buton bu durumda gizlenir.
 - PeerJS bulut sunucusu ücretsiz ve paylaşımlıdır; yoğun kullanım için kendi `peer` sunucunuzu kurup `VITE_PEER_*` değişkenleriyle gösterebilirsiniz.
+
+## Özel alan adı (GoDaddy)
+
+GoDaddy → **Alan adlarım → DNS → DNS Kayıtları**:
+
+| Tür | Ad | Değer |
+|---|---|---|
+| A | @ | 185.199.108.153 |
+| A | @ | 185.199.109.153 |
+| A | @ | 185.199.110.153 |
+| A | @ | 185.199.111.153 |
+| CNAME | www | serliomer2-ctrl.github.io |
+
+GoDaddy'nin varsayılan `@` A kaydını ("Parked") silin. Sonra GitHub → **Settings → Pages → Custom domain** alanına alan adınızı yazın ve **Enforce HTTPS**'i işaretleyin (kamera/mikrofon yalnızca HTTPS'te çalışır).
