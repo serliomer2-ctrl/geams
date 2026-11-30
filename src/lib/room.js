@@ -370,7 +370,7 @@ export class RoomClient extends Emitter {
       this._wireData(p, conn);
     }
     if (!p.mediaConn) {
-      const call = this.peer.call(id, this.getOutboundStream(), { metadata: { name: this.name } });
+      const call = this.peer.call(id, this.getOutboundStream(), { metadata: { name: this.name }, sdpTransform: boostOpus });
       if (call) this._wireCall(p, call);
     }
   }
@@ -387,7 +387,7 @@ export class RoomClient extends Emitter {
     if (!call.peer.startsWith(PREFIX + this.roomId + '-')) return call.close();
     const p = this._ensurePeer(call.peer, call.metadata?.name);
     const old = p.mediaConn;
-    call.answer(this.getOutboundStream());
+    call.answer(this.getOutboundStream(), { sdpTransform: boostOpus });
     this._wireCall(p, call);
     if (old && old !== call) old.close();
   }
@@ -582,4 +582,24 @@ function sanitizeState(s) {
   for (const k of ['mic', 'cam', 'screen', 'hand']) if (k in s) out[k] = !!s[k];
   for (const k of ['screenTs', 'handTs']) if (k in s) out[k] = Number(s[k]) || 0;
   return out;
+}
+
+/**
+ * Opus ses kodeğini yüksek kaliteye ayarla (128 kbps, FEC). Yerel SDP'de
+ * "bunu almak istiyorum" bildirimi olduğu için karşı taraf bu kaliteyle gönderir.
+ */
+export function boostOpus(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000[^\r\n]*/i);
+  if (!m) return sdp;
+  const pt = m[1];
+  const re = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`);
+  const extra = { maxaveragebitrate: '128000', useinbandfec: '1', usedtx: '0' };
+  if (re.test(sdp)) {
+    return sdp.replace(re, (_, params) => {
+      const map = new Map(params.split(';').map((kv) => kv.trim().split('=')).filter((x) => x[0]));
+      Object.entries(extra).forEach(([k, v]) => map.set(k, v));
+      return `a=fmtp:${pt} ${[...map].map(([k, v]) => `${k}=${v}`).join(';')}`;
+    });
+  }
+  return sdp.replace(m[0], `${m[0]}\r\na=fmtp:${pt} ${Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(';')}`);
 }

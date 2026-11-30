@@ -6,7 +6,7 @@
   --color-meet-tile: #2a2d31;
   --color-meet-hover: #33363b;
   --color-meet-border: #3c4043;
-  --color-meet-blue: #8ab4f8;
+  --color-meet-blue: var(--color-meet-blue);
   --color-meet-accent: #1a73e8;
   --color-meet-red: #ea4335;
   --font-sans: "Google Sans", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
@@ -28,7 +28,7 @@ body {
 
 /* Konuşan kişi çerçevesi */
 .speaking-ring {
-  box-shadow: 0 0 0 3px #8ab4f8, 0 0 24px 2px rgba(138, 180, 248, 0.45);
+  box-shadow: 0 0 0 3px var(--color-meet-blue), 0 0 24px 2px color-mix(in srgb, var(--color-meet-blue) 45%, transparent);
 }
 
 /* Uçan emoji tepkileri */

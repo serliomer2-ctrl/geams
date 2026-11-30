@@ -5,6 +5,8 @@
 // ekran paylaşabilir veya kamerayı açabilir: sadece replaceTrack() çağırırız,
 // yeniden müzakere (renegotiation) gerekmez.
 
+import { settingsStore } from './store';
+
 let sharedCtx = null;
 
 /** Uygulama genelinde tek bir AudioContext. */
@@ -55,10 +57,19 @@ function audioConstraints(deviceId) {
   };
 }
 
+export const QUALITY = {
+  720: { width: 1280, height: 720, label: '720p HD (1280x720)' },
+  360: { width: 640, height: 360, label: '360p Veri Tasarrufu (640x360)' },
+};
+
+export function qualityConstraints(q = settingsStore.get().quality) {
+  const v = QUALITY[q] || QUALITY[720];
+  return { width: { ideal: v.width }, height: { ideal: v.height } };
+}
+
 function videoConstraints(deviceId) {
   return {
-    width: { ideal: 1280 },
-    height: { ideal: 720 },
+    ...qualityConstraints(),
     frameRate: { ideal: 30, max: 30 },
     ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' }),
   };
@@ -69,7 +80,29 @@ function videoConstraints(deviceId) {
  *   ses+görüntü → sadece ses → sadece görüntü → hiçbiri
  * Asla exception fırlatmaz; uygulama her durumda çalışmaya devam eder.
  */
-export async function acquireMedia({ audioDeviceId, videoDeviceId, wantAudio = true, wantVideo = true } = {}) {
+export async function acquireMedia(opts = {}) {
+  const r = await acquireMediaOnce(opts);
+  // Kayıtlı cihaz artık takılı değilse varsayılan cihazla tekrar dene.
+  const stale = (e) => e && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError');
+  if ((opts.audioDeviceId && !r.audioTrack && stale(r.audioError)) || (opts.videoDeviceId && !r.videoTrack && stale(r.videoError))) {
+    const retry = await acquireMediaOnce({
+      ...opts,
+      wantAudio: opts.wantAudio !== false && !r.audioTrack,
+      wantVideo: opts.wantVideo !== false && !r.videoTrack,
+      audioDeviceId: undefined,
+      videoDeviceId: undefined,
+    });
+    return {
+      audioTrack: r.audioTrack || retry.audioTrack,
+      videoTrack: r.videoTrack || retry.videoTrack,
+      audioError: r.audioTrack || retry.audioTrack ? null : retry.audioError || r.audioError,
+      videoError: r.videoTrack || retry.videoTrack ? null : retry.videoError || r.videoError,
+    };
+  }
+  return r;
+}
+
+async function acquireMediaOnce({ audioDeviceId, videoDeviceId, wantAudio = true, wantVideo = true } = {}) {
   const result = { audioTrack: null, videoTrack: null, audioError: null, videoError: null };
 
   if (!isSecureMediaContext()) {
@@ -173,6 +206,7 @@ export function stopTrack(track) {
 
 /** Kısa bir bildirim sesi (yeni sohbet mesajı, katılım vb.). */
 export function playChime(type = 'message') {
+  if (!settingsStore.get().sounds) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   const now = ctx.currentTime;
@@ -190,4 +224,37 @@ export function playChime(type = 'message') {
     osc.start(t);
     osc.stop(t + 0.3);
   });
+}
+
+/** Hoparlör testi: kısa, hoş bir arpej melodisi. Süreyi (ms) döner. */
+export function playTestMelody() {
+  const ctx = getAudioContext();
+  if (!ctx) return 0;
+  const now = ctx.currentTime + 0.05;
+  const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5];
+  const master = ctx.createGain();
+  master.gain.value = 0.18;
+  master.connect(ctx.destination);
+  notes.forEach((f, i) => {
+    const t = now + i * 0.16;
+    [1, 2].forEach((mult, k) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = k ? 'sine' : 'triangle';
+      osc.frequency.value = f * mult;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(k ? 0.15 : 0.6, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (i === notes.length - 1 ? 0.9 : 0.35));
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + 1);
+    });
+  });
+  return notes.length * 160 + 900;
+}
+
+/** Bildirim / test seslerinin çıkacağı hoparlörü seç (destekleyen tarayıcılarda). */
+export function setOutputDevice(deviceId) {
+  const ctx = getAudioContext();
+  if (ctx && typeof ctx.setSinkId === 'function') ctx.setSinkId(deviceId || '').catch(() => {});
 }

@@ -8,7 +8,10 @@ import {
   MicOff,
   MonitorUp,
   MonitorX,
+  NotebookPen,
   PhoneOff,
+  Radio,
+  Settings,
   SmilePlus,
   Users,
   Video,
@@ -18,47 +21,38 @@ import {
   X,
 } from 'lucide-react';
 import { RoomClient } from '../lib/room';
-import {
-  acquireMedia,
-  acquireScreen,
-  canShareScreen,
-  createBlackVideoTrack,
-  createSilentAudioTrack,
-  describeMediaError,
-  getAudioContext,
-  playChime,
-  stopTrack,
-} from '../lib/media';
+import { acquireScreen, canShareScreen, createBlackVideoTrack, createSilentAudioTrack, describeMediaError, getAudioContext, playChime, stopTrack } from '../lib/media';
+import { localMedia, useLocalMedia } from '../lib/localMedia';
+import { addHistory, settingsStore, useStore } from '../lib/store';
 import { copyText, cx, inviteLink, setRoomInUrl } from '../lib/utils';
 import VideoTile from './VideoTile';
 import { RemoteAudio } from './Media';
-import { ChatPanel, CopyLinkButton, PeoplePanel } from './SidePanels';
+import { ChatPanel, CopyLinkButton, NotesPanel, PeoplePanel } from './SidePanels';
+import SettingsModal from './SettingsModal';
 
 const EMOJIS = ['💖', '👍', '🎉', '👏', '😂', '😮', '😢', '🤔', '👎'];
 
 export default function Room({ config, onLeave }) {
-  const { roomId, name } = config;
+  const { roomId, name, title, audioOnly } = config;
+  const lm = useLocalMedia();
+  const settings = useStore(settingsStore);
 
-  // ── Yerel medya ────────────────────────────────────────────────
-  const [micTrack, setMicTrack] = useState(config.micTrack);
-  const [camTrack, setCamTrack] = useState(config.camTrack);
+  // ── Yerel durum ────────────────────────────────────────────────
   const [screenTrack, setScreenTrack] = useState(null);
-  const [micOn, setMicOn] = useState(config.micOn);
-  const [camOn, setCamOn] = useState(config.camOn);
   const [hand, setHand] = useState(false);
   const [handTs, setHandTs] = useState(0);
   const [screenTs, setScreenTs] = useState(0);
 
-  const media = useRef({ mic: config.micTrack, cam: config.camTrack, screen: null, silent: null, black: null, camOn: config.camOn });
-  media.current.mic = micTrack;
-  media.current.cam = camTrack;
+  const media = useRef({ screen: null, silent: null, black: null, sentAudio: null, sentVideo: null });
+  const lmRef = useRef(lm);
+  lmRef.current = lm;
   media.current.screen = screenTrack;
-  media.current.camOn = camOn;
 
-  const outAudio = () => media.current.mic || (media.current.silent ||= createSilentAudioTrack());
+  const outAudio = () => lmRef.current.micTrack || (media.current.silent ||= createSilentAudioTrack());
   const outVideo = () => {
     const m = media.current;
-    return m.screen || (m.camOn && m.cam) || (m.black ||= createBlackVideoTrack());
+    const l = lmRef.current;
+    return m.screen || (l.camOn && l.videoTrack) || (m.black ||= createBlackVideoTrack());
   };
 
   // ── Oda / ağ ──────────────────────────────────────────────────
@@ -66,8 +60,9 @@ export default function Room({ config, onLeave }) {
   const [status, setStatus] = useState('connecting');
   const [participants, setParticipants] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [notes, setNotes] = useState('');
   const [unread, setUnread] = useState(0);
-  const [panel, setPanel] = useState(null); // 'chat' | 'people' | null
+  const [panel, setPanel] = useState(null); // 'chat' | 'people' | 'notes' | null
   const panelRef = useRef(panel);
   panelRef.current = panel;
   const [reactions, setReactions] = useState([]);
@@ -77,10 +72,13 @@ export default function Room({ config, onLeave }) {
   const [showWelcome, setShowWelcome] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [showEmojiBar, setShowEmojiBar] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [now, setNow] = useState(Date.now());
 
+  const startedAt = useRef(Date.now());
+  const seenNames = useRef(new Map()); // peerId → isim (özet için)
   const myIdRef = useRef('local');
-  const link = useMemo(() => inviteLink(roomId), [roomId]);
+  const link = useMemo(() => inviteLink(roomId, { audioOnly }), [roomId, audioOnly]);
 
   const toast = useCallback((text, icon) => {
     const id = Math.random().toString(36).slice(2);
@@ -96,20 +94,40 @@ export default function Room({ config, onLeave }) {
     setTimeout(() => setReactions((r) => r.filter((x) => x.id !== id)), 4100);
   }, []);
 
+  // Kamera donanımını aç; sesli odada kamerayı (tercihi bozmadan) kapat.
   useEffect(() => {
-    setRoomInUrl(roomId);
+    const prevCam = settingsStore.get().camOn;
+    localMedia.setVideoActive(true);
+    if (audioOnly) localMedia.setCamOn(false, { remember: false });
+    return () => {
+      if (audioOnly && prevCam) localMedia.setCamOn(true, { remember: false });
+    };
+  }, [audioOnly]);
+
+  useEffect(() => {
+    setRoomInUrl(roomId, { audioOnly });
+    const l = lmRef.current;
     const client = new RoomClient({
       roomId,
       name,
-      localState: { mic: config.micOn, cam: config.camOn, screen: false, hand: false, screenTs: 0, handTs: 0 },
-      getOutboundStream: () => new MediaStream([outAudio(), outVideo()].filter(Boolean)),
+      localState: { mic: l.micOn && !!l.micTrack, cam: !audioOnly && l.camOn && !!l.videoTrack, screen: false, hand: false, screenTs: 0, handTs: 0 },
+      getOutboundStream: () => {
+        const a = outAudio();
+        const v = outVideo();
+        media.current.sentAudio = a;
+        media.current.sentVideo = v;
+        return new MediaStream([a, v].filter(Boolean));
+      },
     });
     clientRef.current = client;
     myIdRef.current = client.myId;
 
     const offs = [
       client.on('status', setStatus),
-      client.on('peers', setParticipants),
+      client.on('peers', (list) => {
+        setParticipants(list);
+        list.forEach((p) => p.name && p.name !== 'Katılımcı' && seenNames.current.set(p.id, p.name));
+      }),
       client.on('chat', (msg) => {
         setMessages((m) => [...m, msg]);
         if (panelRef.current !== 'chat') {
@@ -135,7 +153,8 @@ export default function Room({ config, onLeave }) {
       }),
       client.on('lower-hand', ({ by }) => {
         setHand(false);
-        client.updateState({ hand: false });
+        setHandTs(0);
+        client.updateState({ hand: false, handTs: 0 });
         toast(`${by} elinizi indirdi`, 'hand');
       }),
     ];
@@ -145,7 +164,7 @@ export default function Room({ config, onLeave }) {
       setStatus('error');
     });
 
-    const tick = setInterval(() => setNow(Date.now()), 15_000);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       offs.forEach((off) => off());
       clearInterval(tick);
@@ -154,78 +173,65 @@ export default function Room({ config, onLeave }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, name]);
 
-  // Tüm track'leri kapat (bileşen kaldırıldığında).
+  // Bileşen kaldırılınca yalnızca odaya özel track'leri kapat (kamera/mikrofon
+  // uygulama genelinde yaşar ve ana menüdeki Green Room'a geri döner).
   useEffect(
     () => () => {
       const m = media.current;
-      [m.mic, m.cam, m.screen, m.silent, m.black].forEach(stopTrack);
+      [m.screen, m.silent, m.black].forEach(stopTrack);
     },
     [],
   );
 
-  const pushState = (partial) => clientRef.current?.updateState(partial);
+  // Giden track'ler değiştiyse (kamera aç/kapa, arka plan efekti, cihaz, kalite,
+  // ekran paylaşımı) tüm bağlantılarda RTCRtpSender.replaceTrack() uygula.
+  useEffect(() => {
+    const c = clientRef.current;
+    if (!c) return;
+    const a = outAudio();
+    const v = outVideo();
+    if (a !== media.current.sentAudio) {
+      media.current.sentAudio = a;
+      c.replaceTrack('audio', a);
+    }
+    if (v !== media.current.sentVideo) {
+      media.current.sentVideo = v;
+      c.replaceTrack('video', v);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lm.micTrack, lm.videoTrack, lm.camOn, screenTrack]);
+
+  const micLive = lm.micOn && !!lm.micTrack;
+  const camLive = !audioOnly && lm.camOn && !!lm.videoTrack;
+  useEffect(() => {
+    clientRef.current?.updateState({ mic: micLive, cam: camLive });
+  }, [micLive, camLive]);
 
   // ── Kontroller ────────────────────────────────────────────────
   const toggleMic = useCallback(async () => {
     getAudioContext();
-    if (media.current.mic) {
-      const next = !micOn;
-      media.current.mic.enabled = next;
-      setMicOn(next);
-      pushState({ mic: next });
-      return;
-    }
-    const r = await acquireMedia({ wantVideo: false, audioDeviceId: config.devices?.audio || undefined });
-    if (!r.audioTrack) {
-      toast(describeMediaError(r.audioError, 'Mikrofon'), 'error');
-      return;
-    }
-    media.current.mic = r.audioTrack;
-    setMicTrack(r.audioTrack);
-    setMicOn(true);
-    await clientRef.current?.replaceTrack('audio', r.audioTrack);
-    pushState({ mic: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toast, micOn]);
-
-  const toggleCam = useCallback(async () => {
-    const m = media.current;
-    if (m.camOn) {
-      // Kamerayı gerçekten kapat (ışık söner), yerine siyah kare gönder.
-      setCamOn(false);
-      m.camOn = false;
-      if (!m.screen) await clientRef.current?.replaceTrack('video', outVideo());
-      stopTrack(m.cam);
-      m.cam = null;
-      setCamTrack(null);
-      pushState({ cam: false });
-      return;
-    }
-    const r = await acquireMedia({ wantAudio: false, videoDeviceId: config.devices?.video || undefined });
-    if (!r.videoTrack) {
-      toast(describeMediaError(r.videoError, 'Kamera'), 'error');
-      return;
-    }
-    m.cam = r.videoTrack;
-    m.camOn = true;
-    setCamTrack(r.videoTrack);
-    setCamOn(true);
-    if (!m.screen) await clientRef.current?.replaceTrack('video', r.videoTrack);
-    pushState({ cam: true });
+    const ok = await localMedia.setMicOn(!lmRef.current.micOn);
+    if (!ok) toast(describeMediaError(lmRef.current.audioError, 'Mikrofon'), 'error');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast]);
 
-  const stopShare = useCallback(async () => {
-    const m = media.current;
-    if (!m.screen) return;
-    const t = m.screen;
-    m.screen = null;
+  const toggleCam = useCallback(async () => {
+    if (audioOnly) {
+      toast('Sesli odada kamera devre dışı', 'error');
+      return;
+    }
+    const ok = await localMedia.setCamOn(!lmRef.current.camOn);
+    if (!ok) toast(describeMediaError(lmRef.current.videoError, 'Kamera'), 'error');
+  }, [audioOnly, toast]);
+
+  const stopShare = useCallback(() => {
+    const t = media.current.screen;
+    if (!t) return;
+    media.current.screen = null;
     setScreenTrack(null);
     stopTrack(t);
-    await clientRef.current?.replaceTrack('video', outVideo());
     setScreenTs(0);
-    pushState({ screen: false, screenTs: 0 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    clientRef.current?.updateState({ screen: false, screenTs: 0 });
   }, []);
 
   const startShare = useCallback(async () => {
@@ -241,20 +247,17 @@ export default function Room({ config, onLeave }) {
       return;
     }
     if (!track) return;
-    const m = media.current;
-    if (m.screen) stopTrack(m.screen);
-    m.screen = track;
+    if (media.current.screen) stopTrack(media.current.screen);
+    media.current.screen = track;
     setScreenTrack(track);
-    // Tarayıcının kendi "Paylaşımı durdur" düğmesi → kameraya geri dön.
+    // Tarayıcının kendi "Paylaşımı durdur" düğmesi → kameraya otomatik geri dön.
     track.addEventListener('ended', () => {
       if (media.current.screen === track) stopShare();
     });
-    await clientRef.current?.replaceTrack('video', track);
     const ts = Date.now();
     setScreenTs(ts);
     setPinnedId(null);
-    pushState({ screen: true, screenTs: ts });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    clientRef.current?.updateState({ screen: true, screenTs: ts });
   }, [stopShare, toast]);
 
   const toggleHand = useCallback(() => {
@@ -262,7 +265,7 @@ export default function Room({ config, onLeave }) {
     const ts = next ? Date.now() : 0;
     setHand(next);
     setHandTs(ts);
-    pushState({ hand: next, handTs: ts });
+    clientRef.current?.updateState({ hand: next, handTs: ts });
   }, [hand]);
 
   const sendReaction = (emoji) => {
@@ -276,8 +279,7 @@ export default function Room({ config, onLeave }) {
   };
 
   const copyLink = async () => {
-    const ok = await copyText(link);
-    if (ok) {
+    if (await copyText(link)) {
       setCopied(true);
       toast('Davet linki panoya kopyalandı', 'copy');
       setTimeout(() => setCopied(false), 2500);
@@ -291,8 +293,13 @@ export default function Room({ config, onLeave }) {
   };
 
   const leave = () => {
+    const endedAt = Date.now();
+    const durationSec = Math.round((endedAt - startedAt.current) / 1000);
+    const others = [...new Set(seenNames.current.values())];
+    const historyId = Math.random().toString(36).slice(2);
+    addHistory({ id: historyId, roomId, title, audioOnly, startedAt: startedAt.current, endedAt, durationSec, participants: others, rating: 0 });
     clientRef.current?.leave();
-    onLeave(); // bileşen kaldırılınca tüm track'ler durdurulur
+    onLeave({ historyId, roomId, title, audioOnly, me: name, participants: others, startedAt: startedAt.current, endedAt, durationSec, messages, notes });
   };
 
   const onAudioBlocked = useCallback(() => setAudioBlocked(true), []);
@@ -302,7 +309,7 @@ export default function Room({ config, onLeave }) {
     if (p === 'chat') setUnread(0);
   };
 
-  // Klavye kısayolları (Google Meet ile aynı): Ctrl/⌘+D mikrofon, Ctrl/⌘+E kamera.
+  // Klavye kısayolları: Ctrl/⌘+D mikrofon, Ctrl/⌘+E kamera.
   useEffect(() => {
     const onKey = (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -321,10 +328,10 @@ export default function Room({ config, onLeave }) {
 
   // ── Kareler ve düzen ──────────────────────────────────────────
   const localVideoStream = useMemo(() => {
-    const t = screenTrack || (camOn ? camTrack : null);
+    const t = screenTrack || (camLive ? lm.videoTrack : null);
     return t ? new MediaStream([t]) : null;
-  }, [screenTrack, camTrack, camOn]);
-  const localAudioStream = useMemo(() => (micTrack ? new MediaStream([micTrack]) : null), [micTrack]);
+  }, [screenTrack, camLive, lm.videoTrack]);
+  const localAudioStream = useMemo(() => (lm.micTrack ? new MediaStream([lm.micTrack]) : null), [lm.micTrack]);
 
   const me = {
     id: myIdRef.current,
@@ -333,12 +340,11 @@ export default function Room({ config, onLeave }) {
     connected: true,
     videoStream: localVideoStream,
     audioStream: localAudioStream,
-    state: { mic: micOn && !!micTrack, cam: camOn && !!camTrack, screen: !!screenTrack, hand, handTs, screenTs },
+    state: { mic: micLive, cam: camLive, screen: !!screenTrack, hand, handTs, screenTs },
   };
   const remotes = participants.map((p) => ({ ...p, isLocal: false, videoStream: p.stream, audioStream: p.stream }));
   const tiles = [me, ...remotes];
 
-  // Kim spot ışığında? Önce en son ekran paylaşan uzak kişi, sonra biz, sonra sabitlenen.
   const remotePresenter = remotes.filter((p) => p.state.screen).sort((a, b) => b.state.screenTs - a.state.screenTs)[0];
   const spotlight = remotePresenter || (me.state.screen ? me : null) || tiles.find((t) => t.id === pinnedId) || null;
 
@@ -347,7 +353,8 @@ export default function Room({ config, onLeave }) {
   }, [pinnedId, tiles]);
 
   const alone = remotes.length === 0;
-  const meetingTime = new Date(now).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  const elapsed = Math.floor((now - startedAt.current) / 1000);
+  const elapsedStr = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
   const raisedCount = tiles.filter((t) => t.state.hand).length;
 
   const renderTile = (t, extra = {}) => (
@@ -369,8 +376,7 @@ export default function Room({ config, onLeave }) {
 
   return (
     <div className="flex h-full flex-col bg-meet-bg">
-      {/* Uzak sesler — videodan bağımsız, düzen değişse de kesilmez */}
-      {remotes.map((p) => p.stream && <RemoteAudio key={p.id} stream={p.stream} sinkId={config.devices?.output} onBlocked={onAudioBlocked} />)}
+      {remotes.map((p) => p.stream && <RemoteAudio key={p.id} stream={p.stream} sinkId={settings.devices.output} onBlocked={onAudioBlocked} />)}
 
       {(status === 'connecting' || status === 'reconnecting' || status === 'error') && (
         <div className="absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-meet-surface px-4 py-2 text-sm shadow-lg">
@@ -394,7 +400,6 @@ export default function Room({ config, onLeave }) {
       )}
 
       <div className="flex min-h-0 flex-1">
-        {/* Sahne */}
         <div className="relative min-w-0 flex-1 p-2 sm:p-3">
           {spotlight ? (
             <SpotlightLayout main={renderTile(spotlight)} others={tiles.filter((t) => t.id !== spotlight.id).map((t) => renderTile(t, { compact: true }))} />
@@ -402,7 +407,6 @@ export default function Room({ config, onLeave }) {
             <GridLayout count={tiles.length}>{tiles.map((t) => renderTile(t))}</GridLayout>
           )}
 
-          {/* Uçan emojiler */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             {reactions.map((r) => (
               <div key={r.id} className="reaction-float absolute bottom-4 flex flex-col items-center" style={{ left: `${r.left}%`, '--drift': r.drift }}>
@@ -412,7 +416,6 @@ export default function Room({ config, onLeave }) {
             ))}
           </div>
 
-          {/* Bildirimler */}
           <div className="pointer-events-none absolute bottom-4 left-4 z-20 flex max-w-[min(360px,80%)] flex-col gap-2">
             {toasts.map((t) => (
               <div key={t.id} className="pop-in rounded-lg bg-[#3c4043] px-4 py-3 text-sm text-white shadow-xl">
@@ -422,44 +425,46 @@ export default function Room({ config, onLeave }) {
             ))}
           </div>
 
-          {/* Yalnızken davet kartı */}
           {alone && showWelcome && (
             <div className="pop-in absolute bottom-4 left-4 z-10 w-[min(360px,calc(100%-2rem))] rounded-xl bg-white p-5 text-[#202124] shadow-2xl">
               <div className="flex items-start justify-between">
-                <h3 className="text-lg">Toplantınız hazır</h3>
+                <h3 className="text-lg">{audioOnly ? 'Sesli odanız hazır' : 'Toplantınız hazır'}</h3>
                 <button type="button" onClick={() => setShowWelcome(false)} className="-mr-2 -mt-2 flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5" aria-label="Kapat">
                   <X size={18} />
                 </button>
               </div>
-              <p className="mb-3 mt-2 text-sm text-[#5f6368]">Bu bağlantıyı toplantıya katılmasını istediğiniz kişilerle paylaşın. Başka sekmede, bilgisayarda veya telefonda açabilirler.</p>
+              <p className="mb-3 mt-2 text-sm text-[#5f6368]">Bu bağlantıyı katılmasını istediğiniz kişilerle paylaşın. Başka sekmede, bilgisayarda veya telefonda açabilirler.</p>
               <CopyLinkButton link={link} copied={copied} onCopy={copyLink} />
             </div>
           )}
         </div>
 
         {panel === 'chat' && <ChatPanel messages={messages} onSend={sendChat} onClose={() => setPanel(null)} />}
-        {panel === 'people' && (
-          <PeoplePanel me={me} participants={remotes} onClose={() => setPanel(null)} onCopyLink={copyLink} copied={copied} onLowerHand={lowerHand} />
-        )}
+        {panel === 'people' && <PeoplePanel me={me} participants={remotes} onClose={() => setPanel(null)} onCopyLink={copyLink} copied={copied} onLowerHand={lowerHand} />}
+        {panel === 'notes' && <NotesPanel notes={notes} onChange={setNotes} onClose={() => setPanel(null)} />}
       </div>
 
-      {/* Alt kontrol çubuğu */}
       <footer className="relative flex h-[76px] shrink-0 items-center justify-between gap-2 px-2 sm:h-20 sm:px-5">
         <div className="hidden min-w-0 flex-1 items-center gap-3 text-[15px] text-white/90 lg:flex">
-          <span>{meetingTime}</span>
+          <span className="font-mono tabular-nums text-white/70">{elapsedStr}</span>
           <span className="h-4 w-px bg-white/30" />
-          <span className="truncate font-mono">{roomId}</span>
-          <button type="button" onClick={copyLink} className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-meet-blue hover:bg-white/5" title="Davet linkini kopyala">
+          <span className="truncate">{title}</span>
+          {audioOnly && (
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-meet-accent/20 px-2 py-0.5 text-xs text-meet-blue">
+              <Radio size={12} /> Sesli oda · HD ses
+            </span>
+          )}
+          <button type="button" onClick={copyLink} className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm text-meet-blue hover:bg-white/5" title={link}>
             <Copy size={15} /> {copied ? 'Kopyalandı' : 'Davet linkini kopyala'}
           </button>
         </div>
 
         <div className="flex flex-1 items-center justify-center gap-1.5 sm:gap-3 lg:flex-none">
-          <CtrlButton active={me.state.mic} onClick={toggleMic} label={me.state.mic ? 'Mikrofonu kapat (Ctrl+D)' : 'Mikrofonu aç (Ctrl+D)'} danger={!me.state.mic}>
-            {me.state.mic ? <Mic size={20} /> : <MicOff size={20} />}
+          <CtrlButton active={micLive} onClick={toggleMic} label={micLive ? 'Mikrofonu kapat (Ctrl+D)' : 'Mikrofonu aç (Ctrl+D)'} danger={!micLive}>
+            {micLive ? <Mic size={20} /> : <MicOff size={20} />}
           </CtrlButton>
-          <CtrlButton active={me.state.cam} onClick={toggleCam} label={me.state.cam ? 'Kamerayı kapat (Ctrl+E)' : 'Kamerayı aç (Ctrl+E)'} danger={!me.state.cam}>
-            {me.state.cam ? <Video size={20} /> : <VideoOff size={20} />}
+          <CtrlButton active={camLive} onClick={toggleCam} label={audioOnly ? 'Sesli odada kamera kapalı' : camLive ? 'Kamerayı kapat (Ctrl+E)' : 'Kamerayı aç (Ctrl+E)'} danger={!camLive && !audioOnly} disabled={audioOnly}>
+            {camLive ? <Video size={20} /> : <VideoOff size={20} />}
           </CtrlButton>
           {canShareScreen() && (
             <CtrlButton active onClick={screenTrack ? stopShare : startShare} label={screenTrack ? 'Sunumu durdur' : 'Ekranı paylaş'} highlight={!!screenTrack}>
@@ -492,7 +497,7 @@ export default function Room({ config, onLeave }) {
           >
             <PhoneOff size={22} />
           </button>
-          <div className="flex items-center gap-1.5 lg:hidden">
+          <div className="flex items-center gap-1 lg:hidden">
             <PanelButton onClick={() => openPanel('people')} active={panel === 'people'} label="Kişiler" badge={tiles.length} dot={raisedCount > 0}>
               <Users size={20} />
             </PanelButton>
@@ -503,19 +508,27 @@ export default function Room({ config, onLeave }) {
         </div>
 
         <div className="hidden flex-1 items-center justify-end gap-1 lg:flex">
+          <PanelButton onClick={() => openPanel('notes')} active={panel === 'notes'} label="Notlar" dot={!!notes.trim()}>
+            <NotebookPen size={21} />
+          </PanelButton>
           <PanelButton onClick={() => openPanel('people')} active={panel === 'people'} label="Kişiler" badge={tiles.length} dot={raisedCount > 0}>
             <Users size={22} />
           </PanelButton>
           <PanelButton onClick={() => openPanel('chat')} active={panel === 'chat'} label="Sohbet" badge={unread || undefined} dot={unread > 0}>
             <MessageSquareText size={22} />
           </PanelButton>
+          <PanelButton onClick={() => setShowSettings(true)} label="Ayarlar">
+            <Settings size={21} />
+          </PanelButton>
         </div>
       </footer>
+
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} showBackground={!audioOnly} />}
     </div>
   );
 }
 
-function CtrlButton({ children, onClick, label, active, danger, highlight }) {
+function CtrlButton({ children, onClick, label, active, danger, highlight, disabled }) {
   return (
     <button
       type="button"
@@ -523,10 +536,12 @@ function CtrlButton({ children, onClick, label, active, danger, highlight }) {
       title={label}
       aria-label={label}
       aria-pressed={!!highlight || !active}
+      aria-disabled={disabled}
       className={cx(
         'flex h-10 w-10 items-center justify-center rounded-full transition sm:h-12 sm:w-12',
-        danger ? 'bg-meet-red text-white hover:brightness-110' : highlight ? 'bg-meet-blue text-[#062e6f] hover:brightness-105' : 'bg-[#333537] text-white hover:bg-[#45474a]',
+        danger ? 'bg-meet-red text-white hover:brightness-110' : highlight ? 'bg-meet-blue text-[#0b1020] hover:brightness-105' : 'bg-[#333537] text-white hover:bg-[#45474a]',
         !active && !danger && 'opacity-60',
+        disabled && 'cursor-not-allowed opacity-40',
       )}
     >
       {children}
@@ -541,21 +556,16 @@ function PanelButton({ children, onClick, active, label, badge, dot }) {
       onClick={onClick}
       title={label}
       aria-label={label}
-      className={cx(
-        'relative flex h-10 w-10 items-center justify-center rounded-full transition sm:h-12 sm:w-12',
-        active ? 'bg-meet-blue/20 text-meet-blue' : 'text-white hover:bg-white/10',
-      )}
+      className={cx('relative flex h-10 w-10 items-center justify-center rounded-full transition sm:h-12 sm:w-12', active ? 'bg-meet-blue/20 text-meet-blue' : 'text-white hover:bg-white/10')}
     >
       {children}
-      {badge != null && (
-        <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#5f6368] px-1 text-[11px] font-medium text-white">{badge}</span>
-      )}
+      {badge != null && <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#5f6368] px-1 text-[11px] font-medium text-white">{badge}</span>}
       {dot && !badge && <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-meet-blue" />}
     </button>
   );
 }
 
-/** Sahne boyutuna göre en büyük kareleri veren ızgara. */
+/** Sahne boyutuna göre en büyük kareleri veren ızgara (1 → tam ekran, 2 → yan yana, 3-4 → 2x2). */
 function GridLayout({ count, children }) {
   const ref = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -579,8 +589,7 @@ function GridLayout({ count, children }) {
     } else {
       const portrait = H > W;
       const aspect = portrait ? 3 / 4 : 16 / 9;
-      const candidates =
-        count === 2 ? [portrait ? 1 : 2] : count <= 4 ? [2] : Array.from({ length: Math.min(count, 6) }, (_, i) => i + 1);
+      const candidates = count === 2 ? [portrait ? 1 : 2] : count <= 4 ? [2] : Array.from({ length: Math.min(count, 6) }, (_, i) => i + 1);
       let best = 0;
       for (const cols of candidates) {
         const rows = Math.ceil(count / cols);
@@ -593,7 +602,6 @@ function GridLayout({ count, children }) {
           tileH = w / aspect;
         }
       }
-      // 2 kişi yan yana / alt alta: boşluğu doldur.
       if (count === 2) {
         if (portrait) {
           tileW = W;

@@ -89,7 +89,7 @@ export function PeoplePanel({ me, participants, onClose, onCopyLink, copied, onL
         <button
           type="button"
           onClick={onCopyLink}
-          className="flex w-full items-center justify-center gap-2 rounded-full bg-[#c2e7ff] px-4 py-2.5 text-sm font-medium text-[#001d35] hover:brightness-95"
+          className="flex w-full items-center justify-center gap-2 rounded-full bg-meet-accent px-4 py-2.5 text-sm font-medium text-white hover:brightness-95"
         >
           {copied ? <Check size={18} /> : <UserPlus size={18} />}
           {copied ? 'Davet linki kopyalandı' : 'Kişi ekle (davet linkini kopyala)'}
@@ -162,5 +162,23 @@ export function CopyLinkButton({ link, copied, onCopy }) {
         {copied ? <Check size={18} className="text-[#188038]" /> : <Copy size={18} />}
       </button>
     </div>
+  );
+}
+
+export function NotesPanel({ notes, onChange, onClose }) {
+  return (
+    <PanelShell title="Toplantı notları" onClose={onClose}>
+      <div className="mx-4 rounded-lg bg-[#f1f3f4] px-4 py-3 text-xs leading-relaxed text-[#5f6368]">
+        Notlar yalnızca sizde tutulur. Toplantı bitince özet ekranından sohbetle birlikte .md / .txt olarak indirebilirsiniz.
+      </div>
+      <textarea
+        value={notes}
+        onChange={(e) => onChange(e.target.value)}
+        autoFocus
+        placeholder={'• Alınan kararlar\n• Yapılacaklar\n• Sonraki adımlar'}
+        className="thin-scroll m-4 flex-1 resize-none rounded-lg border border-[#dadce0] p-3 text-sm leading-relaxed text-[#202124] outline-none focus:border-meet-accent"
+      />
+      <div className="px-5 pb-4 text-right text-xs text-[#5f6368]">{notes.trim() ? `${notes.trim().split(/\s+/).length} kelime` : 'Boş'}</div>
+    </PanelShell>
   );
 }

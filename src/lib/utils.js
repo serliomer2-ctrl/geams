@@ -45,18 +45,61 @@ export async function copyText(text) {
 }
 
 /** Oda parametresiyle tam davet linki. */
-export function inviteLink(roomId) {
+export function inviteLink(roomId, { audioOnly = false } = {}) {
   const url = new URL(window.location.href);
   url.search = '';
   url.hash = '';
   url.searchParams.set('room', roomId);
+  if (audioOnly) url.searchParams.set('mode', 'audio');
   return url.toString();
 }
 
-export function setRoomInUrl(roomId) {
+export function readModeFromUrl() {
+  return new URLSearchParams(window.location.search).get('mode') === 'audio';
+}
+
+/** 258 → "04 dk 18 sn" */
+export function formatDuration(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h ? `${h} sa ${p(m)} dk ${p(s)} sn` : `${p(m)} dk ${p(s)} sn`;
+}
+
+export function formatDate(ts, opts = { day: 'numeric', month: 'long', year: 'numeric' }) {
+  return new Date(ts).toLocaleDateString('tr-TR', opts);
+}
+
+export function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(d) - start(today)) / 86400000);
+  if (diff === 0) return 'Bugün';
+  if (diff === 1) return 'Yarın';
+  if (diff === -1) return 'Dün';
+  return d.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+export function downloadFile(filename, content, type = 'text/plain') {
+  const blob = new Blob([content], { type: `${type};charset=utf-8` });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export function setRoomInUrl(roomId, { audioOnly = false } = {}) {
   const url = new URL(window.location.href);
   if (roomId) url.searchParams.set('room', roomId);
   else url.searchParams.delete('room');
+  if (roomId && audioOnly) url.searchParams.set('mode', 'audio');
+  else url.searchParams.delete('mode');
   window.history.replaceState(null, '', url.toString());
 }
 
@@ -78,18 +121,3 @@ export function parseRoomInput(input) {
   return v;
 }
 
-const NAME_KEY = 'geams.displayName';
-export function loadName() {
-  try {
-    return localStorage.getItem(NAME_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-export function saveName(name) {
-  try {
-    localStorage.setItem(NAME_KEY, name);
-  } catch {
-    /* yoksay */
-  }
-}
