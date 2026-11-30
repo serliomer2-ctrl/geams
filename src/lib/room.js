@@ -19,6 +19,7 @@ const PREFIX = 'geams-mt-';
 const HEARTBEAT_MS = 3000;
 const PEER_TIMEOUT_MS = 15000;
 const HUB_CONNECT_TIMEOUT_MS = 8000;
+export const MAX_FILE = 50 * 1024 * 1024; // 50 MB
 
 function buildIceServers() {
   const servers = [
@@ -437,6 +438,7 @@ export class RoomClient extends Emitter {
         p.state = { ...p.state, ...sanitizeState(msg.state) };
         if (!p.greeted) {
           p.greeted = true;
+          this.emit('peer-ready', p.id);
           // Odaya ilk girdiğimizde zaten orada olanlar için bildirim gösterme.
           if (Date.now() - this.startedAt > 4000) this.emit('notice', { type: 'join', name: p.name, id: p.id });
         }
@@ -448,6 +450,7 @@ export class RoomClient extends Emitter {
         p.state = { ...p.state, ...sanitizeState(msg.state) };
         if (!prev.hand && p.state.hand) this.emit('notice', { type: 'hand', name: p.name, id: p.id });
         if (!prev.screen && p.state.screen) this.emit('notice', { type: 'screen', name: p.name, id: p.id });
+        if (!prev.rec && p.state.rec) this.emit('notice', { type: 'rec', name: p.name, id: p.id });
         this._emitPeers();
         break;
       }
@@ -470,7 +473,14 @@ export class RoomClient extends Emitter {
       case 'bye':
         this._dropPeer(p.id);
         break;
+      case 'file-start':
+      case 'file-chunk':
+      case 'file-end':
+        this._onFile(p, msg);
+        break;
       default:
+        // Beyaz tahta vb. uygulama mesajları
+        this.emit('data', { from: p.id, name: p.name, msg });
         break;
     }
   }
@@ -535,6 +545,74 @@ export class RoomClient extends Emitter {
     }
   }
 
+  sendTo(id, msg) {
+    const p = this.peers.get(id);
+    if (p) this._send(p, msg);
+  }
+
+  /** Bağlantı kalitesi ölçümü için ham RTCPeerConnection. */
+  getPeerConnection(id) {
+    return this.peers.get(id)?.mediaConn?.peerConnection || null;
+  }
+
+  // ───────────── P2P dosya aktarımı ─────────────
+  // Dosya 15 KB'lık parçalara bölünür ve her katılımcıya veri kanalından
+  // gönderilir. Kanal tamponu dolarsa beklenir (akış kontrolü).
+  async sendFile(file, onProgress) {
+    const id = randomId(12);
+    const targets = [...this.peers.values()].filter((p) => p.dataConn?.open);
+    const meta = { name: String(file.name).slice(0, 200), size: file.size, mime: file.type || 'application/octet-stream' };
+    targets.forEach((p) => this._send(p, { type: 'file-start', id, ...meta, ts: Date.now() }));
+    const CHUNK = 15000;
+    let idx = 0;
+    for (let off = 0; off < file.size; off += CHUNK, idx++) {
+      const data = await file.slice(off, off + CHUNK).arrayBuffer();
+      for (const p of targets) {
+        if (!p.dataConn?.open) continue;
+        await this._drain(p);
+        this._send(p, { type: 'file-chunk', id, idx, data });
+      }
+      onProgress?.(Math.min(1, (off + CHUNK) / file.size));
+      if (this.destroyed) return null;
+    }
+    targets.forEach((p) => this._send(p, { type: 'file-end', id }));
+    onProgress?.(1);
+    return { id, ...meta };
+  }
+
+  async _drain(p) {
+    const dc = p.dataConn?.dataChannel;
+    while (dc && dc.readyState === 'open' && (dc.bufferedAmount > 1 << 20 || p.dataConn._buffer?.length > 32)) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+
+  _onFile(p, msg) {
+    this.incoming ||= new Map();
+    const key = `${p.id}:${msg.id}`;
+    if (msg.type === 'file-start') {
+      if (!(msg.size >= 0) || msg.size > MAX_FILE) return;
+      const f = { id: String(msg.id), name: String(msg.name || 'dosya').slice(0, 200), size: msg.size, mime: String(msg.mime || 'application/octet-stream'), parts: [], received: 0 };
+      this.incoming.set(key, f);
+      this.emit('file', { phase: 'start', id: f.id, from: p.id, fromName: p.name, name: f.name, size: f.size, mime: f.mime, ts: Number(msg.ts) || Date.now() });
+    } else if (msg.type === 'file-chunk') {
+      const f = this.incoming.get(key);
+      if (!f || !msg.data) return;
+      const bytes = msg.data instanceof ArrayBuffer ? msg.data : msg.data.buffer ? new Uint8Array(msg.data.buffer, msg.data.byteOffset, msg.data.byteLength) : null;
+      if (!bytes) return;
+      f.parts[msg.idx] = bytes;
+      f.received += bytes.byteLength;
+      if (f.received > f.size + 1024) return this.incoming.delete(key);
+      this.emit('file', { phase: 'progress', id: f.id, from: p.id, progress: f.size ? f.received / f.size : 1 });
+    } else if (msg.type === 'file-end') {
+      const f = this.incoming.get(key);
+      if (!f) return;
+      this.incoming.delete(key);
+      const blob = new Blob(f.parts.filter(Boolean), { type: f.mime });
+      this.emit('file', { phase: 'done', id: f.id, from: p.id, blob, complete: blob.size === f.size });
+    }
+  }
+
   broadcast(msg) {
     for (const p of this.peers.values()) this._send(p, msg);
   }
@@ -579,7 +657,7 @@ export class RoomClient extends Emitter {
 function sanitizeState(s) {
   if (!s || typeof s !== 'object') return {};
   const out = {};
-  for (const k of ['mic', 'cam', 'screen', 'hand']) if (k in s) out[k] = !!s[k];
+  for (const k of ['mic', 'cam', 'screen', 'hand', 'rec']) if (k in s) out[k] = !!s[k];
   for (const k of ['screenTs', 'handTs']) if (k in s) out[k] = Number(s[k]) || 0;
   return out;
 }

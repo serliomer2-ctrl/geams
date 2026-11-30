@@ -9,6 +9,9 @@ import {
   MonitorUp,
   MonitorX,
   NotebookPen,
+  Presentation,
+  CircleDot,
+  Square,
   PhoneOff,
   Radio,
   Settings,
@@ -20,14 +23,18 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { RoomClient } from '../lib/room';
+import { MAX_FILE, RoomClient } from '../lib/room';
+import { WhiteboardModel } from '../lib/whiteboard';
+import { MeetingRecorder, canRecord } from '../lib/recorder';
+import { useConnectionStats } from '../lib/netStats';
+import Whiteboard from './Whiteboard';
 import { acquireScreen, canShareScreen, createBlackVideoTrack, createSilentAudioTrack, describeMediaError, getAudioContext, playChime, stopTrack } from '../lib/media';
 import { localMedia, useLocalMedia } from '../lib/localMedia';
 import { addHistory, settingsStore, useStore } from '../lib/store';
 import { copyText, cx, inviteLink, setRoomInUrl } from '../lib/utils';
 import VideoTile from './VideoTile';
 import { RemoteAudio } from './Media';
-import { ChatPanel, CopyLinkButton, NotesPanel, PeoplePanel } from './SidePanels';
+import { ChatPanel, CopyLinkButton, NotesPanel, PeoplePanel, formatBytes } from './SidePanels';
 import SettingsModal from './SettingsModal';
 
 const EMOJIS = ['💖', '👍', '🎉', '👏', '😂', '😮', '😢', '🤔', '👎'];
@@ -74,6 +81,12 @@ export default function Room({ config, onLeave }) {
   const [showEmojiBar, setShowEmojiBar] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [wbOpen, setWbOpen] = useState(false);
+  const wbOpenRef = useRef(false);
+  wbOpenRef.current = wbOpen;
+  const wbModel = useMemo(() => new WhiteboardModel(), []);
+  const [recording, setRecording] = useState(null); // { startedAt }
+  const recorderRef = useRef(null);
 
   const startedAt = useRef(Date.now());
   const seenNames = useRef(new Map()); // peerId → isim (özet için)
@@ -149,6 +162,52 @@ export default function Room({ config, onLeave }) {
           playChime('message');
         } else if (n.type === 'screen') {
           toast(`${n.name} ekranını paylaşıyor`, 'screen');
+        } else if (n.type === 'rec') {
+          toast(`🔴 ${n.name} toplantıyı kaydetmeye başladı`, 'rec');
+        }
+      }),
+      client.on('data', ({ name: who, msg }) => {
+        if (msg?.type !== 'wb') return;
+        if (msg.op === 'open') {
+          if (!wbOpenRef.current) {
+            setWbOpen(true);
+            if (!msg.quiet) toast(`${who} beyaz tahtayı paylaştı`, 'screen');
+          }
+          return;
+        }
+        wbModel.apply(msg);
+      }),
+      client.on('peer-ready', (id) => {
+        // Yeni katılana mevcut tahtayı gönder
+        if (wbModel.strokes.length) client.sendTo(id, { type: 'wb', op: 'sync', strokes: wbModel.serialize() });
+        if (wbOpenRef.current) client.sendTo(id, { type: 'wb', op: 'open', quiet: true });
+      }),
+      client.on('file', (e) => {
+        if (e.phase === 'start') {
+          const msg = {
+            id: `f-${e.from}-${e.id}`,
+            from: e.from,
+            name: e.fromName,
+            ts: e.ts,
+            mine: false,
+            text: `📎 ${e.name} (${formatBytes(e.size)})`,
+            file: { name: e.name, size: e.size, mime: e.mime, progress: 0, done: false, url: null },
+          };
+          setMessages((m) => [...m, msg]);
+          if (panelRef.current !== 'chat') {
+            setUnread((u) => u + 1);
+            toast(`${e.fromName} bir dosya gönderiyor: ${e.name}`, 'chat');
+          }
+          playChime('message');
+        } else {
+          const key = `f-${e.from}-${e.id}`;
+          setMessages((list) =>
+            list.map((m) => {
+              if (m.id !== key) return m;
+              if (e.phase === 'progress') return { ...m, file: { ...m.file, progress: e.progress } };
+              return { ...m, file: { ...m.file, progress: 1, done: true, error: !e.complete, url: URL.createObjectURL(e.blob) } };
+            }),
+          );
         }
       }),
       client.on('lower-hand', ({ by }) => {
@@ -179,6 +238,7 @@ export default function Room({ config, onLeave }) {
     () => () => {
       const m = media.current;
       [m.screen, m.silent, m.black].forEach(stopTrack);
+      recorderRef.current?.stop();
     },
     [],
   );
@@ -292,6 +352,70 @@ export default function Room({ config, onLeave }) {
     } else clientRef.current?.lowerHandOf(id);
   };
 
+  // ── Beyaz tahta ──
+  const wbSend = useCallback((op) => clientRef.current?.broadcast({ type: 'wb', ...op }), []);
+  const toggleWhiteboard = useCallback(() => {
+    const open = !wbOpenRef.current;
+    if (open) clientRef.current?.broadcast({ type: 'wb', op: 'open' });
+    setWbOpen(open);
+  }, []);
+
+  // ── P2P dosya paylaşımı ──
+  const sendFiles = async (files) => {
+    for (const file of files) {
+      if (file.size > MAX_FILE) {
+        toast(`${file.name} çok büyük (en fazla ${formatBytes(MAX_FILE)})`, 'error');
+        continue;
+      }
+      const id = `mine-${Math.random().toString(36).slice(2)}`;
+      const url = URL.createObjectURL(file);
+      const hasPeers = participants.some((p) => p.connected);
+      setMessages((m) => [
+        ...m,
+        { id, from: myIdRef.current, name, ts: Date.now(), mine: true, text: `📎 ${file.name} (${formatBytes(file.size)})`, file: { name: file.name, size: file.size, mime: file.type, progress: hasPeers ? 0 : 1, done: !hasPeers, url } },
+      ]);
+      const update = (patch) => setMessages((list) => list.map((m) => (m.id === id ? { ...m, file: { ...m.file, ...patch } } : m)));
+      let last = 0;
+      await clientRef.current?.sendFile(file, (pr) => {
+        if (pr - last > 0.02 || pr === 1) {
+          last = pr;
+          update({ progress: pr });
+        }
+      });
+      update({ progress: 1, done: true });
+    }
+  };
+
+  // ── Toplantı kaydı ──
+  const toggleRecord = useCallback(async () => {
+    if (recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    if (!canRecord()) {
+      toast('Bu tarayıcı toplantı kaydını desteklemiyor (masaüstü Chrome / Edge / Firefox gerekir).', 'error');
+      return;
+    }
+    const rec = new MeetingRecorder({
+      onStop: ({ size }) => {
+        recorderRef.current = null;
+        setRecording(null);
+        clientRef.current?.updateState({ rec: false });
+        toast(size ? 'Kayıt durduruldu — toplanti-kaydi.webm indiriliyor' : 'Kayıt boş olduğu için indirilmedi', size ? 'copy' : 'error');
+      },
+    });
+    try {
+      await rec.start();
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError') toast(describeMediaError(err, 'Kayıt'), 'error');
+      return;
+    }
+    recorderRef.current = rec;
+    setRecording({ startedAt: Date.now() });
+    clientRef.current?.updateState({ rec: true });
+    toast('Kayıt başladı', 'rec');
+  }, [toast]);
+
   const leave = () => {
     const endedAt = Date.now();
     const durationSec = Math.round((endedAt - startedAt.current) / 1000);
@@ -308,6 +432,14 @@ export default function Room({ config, onLeave }) {
     setPanel((cur) => (cur === p ? null : p));
     if (p === 'chat') setUnread(0);
   };
+
+  // Komut paletinden (Ctrl+K) gelen toplantı komutları
+  const cmdRef = useRef({});
+  useEffect(() => {
+    const onCmd = (e) => cmdRef.current[e.detail?.name]?.();
+    window.addEventListener('geams:command', onCmd);
+    return () => window.removeEventListener('geams:command', onCmd);
+  }, []);
 
   // Klavye kısayolları: Ctrl/⌘+D mikrofon, Ctrl/⌘+E kamera.
   useEffect(() => {
@@ -352,9 +484,34 @@ export default function Room({ config, onLeave }) {
     if (pinnedId && !tiles.some((t) => t.id === pinnedId)) setPinnedId(null);
   }, [pinnedId, tiles]);
 
+  // Kayıttaki ses kaynaklarını güncel tut
+  const audioKey = [localAudioStream?.id, ...remotes.map((p) => p.stream?.id)].join(',');
+  useEffect(() => {
+    recorderRef.current?.setAudioStreams([localAudioStream, ...remotes.map((p) => p.stream)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioKey, recording]);
+
+  const net = useConnectionStats(clientRef, remotes.filter((p) => p.connected).map((p) => p.id));
+
   const alone = remotes.length === 0;
   const elapsed = Math.floor((now - startedAt.current) / 1000);
   const elapsedStr = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+  const recSec = recording ? Math.max(0, Math.floor((now - recording.startedAt) / 1000)) : 0;
+  const recStr = `${String(Math.floor(recSec / 60)).padStart(2, '0')}:${String(recSec % 60).padStart(2, '0')}`;
+  me.state.rec = !!recording;
+  cmdRef.current = {
+    mic: toggleMic,
+    cam: toggleCam,
+    share: () => (screenTrack ? stopShare() : startShare()),
+    hand: toggleHand,
+    whiteboard: toggleWhiteboard,
+    record: toggleRecord,
+    chat: () => openPanel('chat'),
+    people: () => openPanel('people'),
+    notes: () => openPanel('notes'),
+    copyLink,
+    leave,
+  };
   const raisedCount = tiles.filter((t) => t.state.hand).length;
 
   const renderTile = (t, extra = {}) => (
@@ -370,6 +527,7 @@ export default function Room({ config, onLeave }) {
       pinned={pinnedId === t.id}
       onPin={tiles.length > 1 && !t.state.screen ? setPinnedId : undefined}
       presenting={t.isLocal && spotlight?.id === t.id}
+      net={t.isLocal ? undefined : net[t.id]}
       {...extra}
     />
   );
@@ -382,6 +540,17 @@ export default function Room({ config, onLeave }) {
         <div className="absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-meet-surface px-4 py-2 text-sm shadow-lg">
           {status === 'error' ? <WifiOff size={16} className="text-meet-red" /> : <Loader2 size={16} className="animate-spin text-meet-blue" />}
           {status === 'connecting' ? 'Toplantıya bağlanılıyor…' : status === 'reconnecting' ? 'Bağlantı yeniden kuruluyor…' : 'Sinyal sunucusuna bağlanılamadı'}
+        </div>
+      )}
+
+      {recording && (
+        <div className="absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full bg-[#2a0f0d]/95 py-1.5 pl-3 pr-1.5 text-sm text-white shadow-lg ring-1 ring-meet-red/60">
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-meet-red shadow-[0_0_10px_2px_rgba(234,67,53,0.8)]" />
+          <span className="font-semibold tracking-wider text-meet-red">REC</span>
+          <span className="font-mono tabular-nums">{recStr}</span>
+          <button type="button" onClick={toggleRecord} className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-xs hover:bg-white/20">
+            <Square size={11} fill="currentColor" /> Durdur
+          </button>
         </div>
       )}
 
@@ -401,7 +570,9 @@ export default function Room({ config, onLeave }) {
 
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1 p-2 sm:p-3">
-          {spotlight ? (
+          {wbOpen ? (
+            <SpotlightLayout main={<Whiteboard model={wbModel} send={wbSend} onClose={() => setWbOpen(false)} />} others={tiles.map((t) => renderTile(t, { compact: true }))} />
+          ) : spotlight ? (
             <SpotlightLayout main={renderTile(spotlight)} others={tiles.filter((t) => t.id !== spotlight.id).map((t) => renderTile(t, { compact: true }))} />
           ) : (
             <GridLayout count={tiles.length}>{tiles.map((t) => renderTile(t))}</GridLayout>
@@ -439,7 +610,7 @@ export default function Room({ config, onLeave }) {
           )}
         </div>
 
-        {panel === 'chat' && <ChatPanel messages={messages} onSend={sendChat} onClose={() => setPanel(null)} />}
+        {panel === 'chat' && <ChatPanel messages={messages} onSend={sendChat} onSendFiles={sendFiles} onClose={() => setPanel(null)} />}
         {panel === 'people' && <PeoplePanel me={me} participants={remotes} onClose={() => setPanel(null)} onCopyLink={copyLink} copied={copied} onLowerHand={lowerHand} />}
         {panel === 'notes' && <NotesPanel notes={notes} onChange={setNotes} onClose={() => setPanel(null)} />}
       </div>
@@ -488,6 +659,14 @@ export default function Room({ config, onLeave }) {
           <CtrlButton active onClick={toggleHand} label={hand ? 'Elini indir' : 'Elini kaldır'} highlight={hand}>
             <Hand size={20} />
           </CtrlButton>
+          <CtrlButton active onClick={toggleWhiteboard} label={wbOpen ? 'Beyaz tahtayı kapat' : 'Beyaz Tahta (Whiteboard)'} highlight={wbOpen}>
+            <Presentation size={20} />
+          </CtrlButton>
+          {canRecord() && (
+            <CtrlButton active onClick={toggleRecord} label={recording ? 'Kaydı durdur' : 'Kaydet (REC)'} danger={!!recording}>
+              <CircleDot size={20} className={recording ? 'animate-pulse' : ''} />
+            </CtrlButton>
+          )}
           <button
             type="button"
             onClick={leave}

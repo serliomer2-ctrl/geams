@@ -20,6 +20,7 @@ export default function VideoTile({
   onPin,
   compact = false,
   presenting = false,
+  net,
 }) {
   const speaking = useAudioLevel(audioStream, { enabled: state.mic });
   const showVideo = !!videoStream && (state.cam || state.screen);
@@ -46,6 +47,13 @@ export default function VideoTile({
         </div>
       )}
 
+      {connected && net?.level === 0 && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-sm text-white/85">
+          <Loader2 className="animate-spin" size={24} />
+          Bağlantı koptu, yeniden deneniyor…
+        </div>
+      )}
+
       {!connected && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50 text-sm text-white/80">
           <Loader2 className="animate-spin" size={28} />
@@ -61,6 +69,12 @@ export default function VideoTile({
 
       {/* Sağ üst: mikrofon kapalı / konuşma göstergesi */}
       <div className="absolute right-2 top-2 flex items-center gap-1.5">
+        {state.rec && (
+          <span className="flex items-center gap-1 rounded-full bg-meet-red px-2 py-0.5 text-[10px] font-bold tracking-wide text-white" title="Bu katılımcı toplantıyı kaydediyor">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> REC
+          </span>
+        )}
+        {net && <SignalBars net={net} />}
         {!state.mic ? (
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white" title="Mikrofon kapalı">
             <MicOff size={15} />
@@ -110,6 +124,30 @@ function SpeakingBars({ active }) {
           style={{ height: active ? `${[60, 100, 70][i]}%` : '25%', animationDelay: `${i * 120}ms` }}
         />
       ))}
+    </span>
+  );
+}
+
+const LEVEL_COLOR = ['#ea4335', '#ea4335', '#fbbc04', '#34a853'];
+const LEVEL_TEXT = ['Bağlantı koptu', 'Zayıf bağlantı', 'Orta bağlantı', 'İyi bağlantı'];
+
+/** WebRTC getStats() tabanlı sinyal gücü göstergesi (üzerine gelince gecikme). */
+function SignalBars({ net }) {
+  const color = LEVEL_COLOR[net.level];
+  return (
+    <span className="group/net relative flex h-7 w-7 cursor-default items-center justify-center rounded-full bg-black/40" tabIndex={0} aria-label={`${LEVEL_TEXT[net.level]}${net.rtt != null ? `, gecikme ${net.rtt} ms` : ''}`}>
+      <span className="flex h-3 items-end gap-[2px]">
+        {[1, 2, 3].map((i) => (
+          <span key={i} className="w-[3px] rounded-sm" style={{ height: `${i * 33}%`, background: net.level >= i ? color : 'rgba(255,255,255,0.3)' }} />
+        ))}
+      </span>
+      <span className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 hidden whitespace-nowrap rounded-lg bg-black/85 px-2.5 py-1.5 text-left text-[11px] leading-relaxed text-white shadow-lg group-hover/net:block group-focus/net:block">
+        <b style={{ color }}>{LEVEL_TEXT[net.level]}</b>
+        <br />
+        Gecikme: {net.rtt != null ? `${net.rtt} ms` : 'ölçülüyor…'}
+        <br />
+        Paket kaybı: {net.loss != null ? `%${net.loss}` : '—'}
+      </span>
     </span>
   );
 }

@@ -143,8 +143,8 @@ export function ProfileCard({ onOpenAccount, compact }) {
   if (!acc) return null;
   if (compact) {
     return (
-      <button type="button" onClick={onOpenAccount} title={`${acc.fullName} — Hesap`} className="relative flex w-16 flex-col items-center gap-1 rounded-xl py-2 text-[11px] text-white/60 hover:bg-white/5">
-        <Avatar name={acc.fullName} seed={acc.id} size={32} />
+      <button type="button" onClick={onOpenAccount} title={`${acc.fullName} — Hesap`} className="relative flex w-full flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] text-white/60 hover:bg-white/5 md:w-16 md:py-2 md:text-[11px]">
+        <Avatar name={acc.fullName} seed={acc.id} size={28} />
         Profil
       </button>
     );

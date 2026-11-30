@@ -28,6 +28,12 @@ Kendi sunucunuz gerekmez: statik site olarak GitHub Pages'te çalışır → **h
 | Green Room | Canlı önizleme, sanal arka plan (Yok / Bulanık / Modern Ofis / Kafe), ses dalgası VU metre, "Test Sesi Çal", kamera/mikrofon/hoparlör seçici |
 | Sanal arka plan | MediaPipe kişi segmentasyonu → `<canvas>` → `captureStream()`; işlenmiş görüntü karşı tarafa da gider. Model yüklenemezse basit moda geçer |
 | Toplantı | Full-mesh WebRTC, konuşan kişi parlaması (`AnalyserNode`), `replaceTrack` ile ekran paylaşımı, El kaldırma, emoji, P2P sohbet, notlar, 1/2/2×2/Spotlight düzenleri |
+| Beyaz tahta | Ortak `<canvas>`; renk, kalınlık, silgi, temizle, PNG indir. Çizimler veri kanalıyla anlık gider; sonradan katılan mevcut tahtayı alır |
+| P2P dosya paylaşımı | Sohbette 📎 veya sürükle-bırak; 15 KB parçalarla akış kontrollü aktarım (en fazla 50 MB), ilerleme çubuğu, görsel önizleme, İndir |
+| Toplantı kaydı | `MediaRecorder`: toplantı sekmesinin görüntüsü + mikrofon ve tüm katılımcı sesleri; yanıp sönen REC sayacı; durdurunca `toplanti-kaydi.webm` iner; diğerleri REC rozetini görür |
+| Kanallar | `#genel`, `#projeler`, `#rastgele`; kalıcı mesajlar, 👍 ❤️ 🚀 tepkileri, admin kanal oluşturur/siler; aynı tarayıcının sekmeleri arasında anlık senkron |
+| Komut paleti | `Ctrl/⌘ + K` (veya ana sayfadaki "Komut ara"): toplantı başlatma, gezinme, tema, kalite, toplantı içi kontroller |
+| Bağlantı kalitesi | `getStats()` ile gecikme (RTT) ve paket kaybı; karelerde yeşil/sarı/kırmızı sinyal çubukları, üzerine gelince ms |
 | Hata yönetimi | Kamera veya mikrofon izni yoksa uyarı gösterilir, sadece sesle ya da izleyici olarak devam edilir |
 
 ## Klasör yapısı
@@ -49,12 +55,14 @@ Kendi sunucunuz gerekmez: statik site olarak GitHub Pages'te çalışır → **h
     │   ├── backgrounds.js      # Kodla çizilen ofis / kafe görselleri
     │   ├── media.js            # getUserMedia, kalite, ekran, sesler
     │   ├── audioLevel.js       # Ses seviyesi / konuşan kişi
+    │   ├── whiteboard.js · recorder.js · netStats.js
     │   ├── auth.js             # Hesaplar, oturum, şifre özetleme, yönetici işlemleri
     │   ├── store.js            # localStorage: ayarlar, takvim, geçmiş, ekip
     │   └── utils.js
     └── components/
         ├── AuthScreen.jsx      # Giriş / Kayıt ekranı
         ├── Account.jsx         # Profil kartı, Hesap & Güvenlik, Yönetim Paneli
+        ├── Whiteboard.jsx · Channels.jsx · CommandPalette.jsx
         ├── Dashboard.jsx       # Sol menü + Ana Sayfa / Takvim / Geçmiş / Kişiler
         ├── GreenRoom.jsx       # Hazırlık stüdyosu
         ├── SettingsModal.jsx
@@ -85,5 +93,7 @@ npm run dev
 - Full-mesh yapıda 2–6 kişi rahat çalışır; daha büyük toplantılar SFU gerektirir.
 - Bazı mobil operatörler / kurumsal ağlar TURN sunucusu ister (`.env.example`).
 - **Hesap sistemi istemci tarafındadır:** kullanıcılar bu tarayıcının `localStorage` alanında tutulur (şifreler tuzlu SHA-256 özeti olarak). Gerçek sunucu güvenliği sağlamaz; başka cihazdan aynı hesapla girilemez. Yayından sonra varsayılan `admin` şifresini değiştirin.
+- Kanal mesajları da tarayıcıda saklanır: aynı tarayıcının sekmeleri arasında anlık senkronize olur ama başka cihazlara gitmez. Toplantı içi sohbet ve dosyalar ise gerçekten P2P iletilir.
+- Toplantı kaydı masaüstü Chrome / Edge / Firefox'ta çalışır (ekran yakalama gerekir); tarayıcı hangi sekmenin kaydedileceğini sorar.
 - Takvim, geçmiş ve ayarlar tarayıcıda (`localStorage`) saklanır; cihazlar arası senkronize olmaz.
 - Kişiler listesi örnek veridir; "Hızlı Ara" gerçek bir oda açar ve linki panoya kopyalar, karşı tarafa bildirim göndermez.

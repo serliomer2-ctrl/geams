@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Hand, Mic, MicOff, MonitorUp, SendHorizontal, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Download, FileText, Hand, Mic, MicOff, MonitorUp, Paperclip, SendHorizontal, UserPlus, X } from 'lucide-react';
 import { cx, formatTime } from '../lib/utils';
 import { Avatar } from './Media';
 
@@ -17,9 +17,56 @@ function PanelShell({ title, onClose, children }) {
   );
 }
 
-export function ChatPanel({ messages, onSend, onClose }) {
+export function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function FileBubble({ m }) {
+  const f = m.file;
+  const isImage = f.mime?.startsWith('image/') && f.url;
+  const pct = Math.round((f.progress || 0) * 100);
+  return (
+    <div className="mt-1 max-w-full overflow-hidden rounded-xl border border-[#dadce0] bg-[#f8f9fa]">
+      {isImage && (
+        <a href={f.url} target="_blank" rel="noreferrer" className="block bg-[#e8eaed]">
+          <img src={f.url} alt={f.name} className="max-h-44 w-full object-contain" />
+        </a>
+      )}
+      <div className="flex items-center gap-3 p-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-meet-accent/15 text-meet-accent">
+          <FileText size={20} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-[#202124]" title={f.name}>{f.name}</div>
+          <div className="text-xs text-[#5f6368]">
+            {formatBytes(f.size)}
+            {!f.done && ` · ${m.mine ? 'gönderiliyor' : 'alınıyor'} %${pct}`}
+            {f.done && f.error && ' · eksik alındı'}
+          </div>
+          {!f.done && (
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#dadce0]">
+              <div className="h-full rounded-full bg-meet-accent transition-all" style={{ width: `${pct}%` }} />
+            </div>
+          )}
+        </div>
+        {f.url && (
+          <a href={f.url} download={f.name} className="flex shrink-0 items-center gap-1 rounded-full bg-meet-accent px-3 py-1.5 text-xs font-medium text-white hover:brightness-110" aria-label={`${f.name} indir`}>
+            <Download size={14} /> İndir
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ChatPanel({ messages, onSend, onSendFiles, onClose }) {
   const [text, setText] = useState('');
+  const [dragging, setDragging] = useState(false);
   const listRef = useRef(null);
+  const fileRef = useRef(null);
+  const dragDepth = useRef(0);
 
   useEffect(() => {
     const el = listRef.current;
@@ -34,47 +81,83 @@ export function ChatPanel({ messages, onSend, onClose }) {
     setText('');
   };
 
+  const dropProps = {
+    onDragEnter: (e) => {
+      if (![...e.dataTransfer.types].includes('Files')) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e) => e.preventDefault(),
+    onDragLeave: () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setDragging(false);
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (e.dataTransfer.files?.length) onSendFiles([...e.dataTransfer.files]);
+    },
+  };
+
   return (
     <PanelShell title="Toplantı içi mesajlar" onClose={onClose}>
-      <div className="mx-4 rounded-lg bg-[#f1f3f4] px-4 py-3 text-xs leading-relaxed text-[#5f6368]">
-        Mesajlar doğrudan katılımcılar arasında (P2P) iletilir, hiçbir sunucuda saklanmaz ve toplantıdan ayrıldığınızda silinir.
+      <div className="relative flex min-h-0 flex-1 flex-col" {...dropProps}>
+        <div className="mx-4 rounded-lg bg-[#f1f3f4] px-4 py-3 text-xs leading-relaxed text-[#5f6368]">
+          Mesajlar ve dosyalar doğrudan katılımcılar arasında (P2P) iletilir, hiçbir sunucuda saklanmaz. Dosya göndermek için 📎 simgesine tıklayın veya buraya sürükleyin.
+        </div>
+        <div ref={listRef} className="thin-scroll mt-2 flex-1 space-y-4 overflow-y-auto px-5 py-3">
+          {messages.length === 0 && <p className="pt-10 text-center text-sm text-[#80868b]">Henüz mesaj yok</p>}
+          {messages.map((m, i) => {
+            const prev = messages[i - 1];
+            const grouped = prev && prev.from === m.from && m.ts - prev.ts < 60_000;
+            return (
+              <div key={m.id} className={cx(grouped && '-mt-3')}>
+                {!grouped && (
+                  <div className="mb-0.5 flex items-baseline gap-2">
+                    <span className="text-sm font-medium">{m.mine ? 'Siz' : m.name}</span>
+                    <span className="text-xs text-[#5f6368]">{formatTime(m.ts)}</span>
+                  </div>
+                )}
+                {m.file ? <FileBubble m={m} /> : <p className="whitespace-pre-wrap break-words text-sm text-[#3c4043]">{m.text}</p>}
+              </div>
+            );
+          })}
+        </div>
+        <form onSubmit={submit} className="m-3 flex items-center gap-1 rounded-full bg-[#f1f3f4] py-1 pl-1 pr-1">
+          <button type="button" onClick={() => fileRef.current?.click()} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#5f6368] hover:bg-black/5" aria-label="Dosya ekle" title="Dosya ekle (en fazla 50 MB)">
+            <Paperclip size={19} />
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) onSendFiles([...e.target.files]);
+              e.target.value = '';
+            }}
+          />
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Herkese mesaj gönderin"
+            autoFocus
+            maxLength={2000}
+            className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-[#5f6368]"
+          />
+          <button type="submit" disabled={!text.trim()} className="flex h-10 w-10 items-center justify-center rounded-full text-meet-accent hover:bg-black/5 disabled:text-[#bdc1c6]" aria-label="Gönder">
+            <SendHorizontal size={20} />
+          </button>
+        </form>
+        {dragging && (
+          <div className="pointer-events-none absolute inset-2 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-meet-accent bg-white/90 text-meet-accent">
+            <Paperclip size={28} />
+            <span className="text-sm font-medium">Dosyayı göndermek için bırakın</span>
+          </div>
+        )}
       </div>
-      <div ref={listRef} className="thin-scroll mt-2 flex-1 space-y-4 overflow-y-auto px-5 py-3">
-        {messages.length === 0 && <p className="pt-10 text-center text-sm text-[#80868b]">Henüz mesaj yok</p>}
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
-          const grouped = prev && prev.from === m.from && m.ts - prev.ts < 60_000;
-          return (
-            <div key={m.id} className={cx(grouped && '-mt-3')}>
-              {!grouped && (
-                <div className="mb-0.5 flex items-baseline gap-2">
-                  <span className="text-sm font-medium">{m.mine ? 'Siz' : m.name}</span>
-                  <span className="text-xs text-[#5f6368]">{formatTime(m.ts)}</span>
-                </div>
-              )}
-              <p className="whitespace-pre-wrap break-words text-sm text-[#3c4043]">{m.text}</p>
-            </div>
-          );
-        })}
-      </div>
-      <form onSubmit={submit} className="m-3 flex items-center gap-1 rounded-full bg-[#f1f3f4] py-1 pl-4 pr-1">
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Herkese mesaj gönderin"
-          autoFocus
-          maxLength={2000}
-          className="flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-[#5f6368]"
-        />
-        <button
-          type="submit"
-          disabled={!text.trim()}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-meet-accent hover:bg-black/5 disabled:text-[#bdc1c6]"
-          aria-label="Gönder"
-        >
-          <SendHorizontal size={20} />
-        </button>
-      </form>
     </PanelShell>
   );
 }

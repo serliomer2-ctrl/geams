@@ -15,6 +15,8 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  MessagesSquare,
+  Search,
   Star,
   Trash2,
   Users,
@@ -22,6 +24,7 @@ import {
   VideoIcon,
 } from 'lucide-react';
 import GreenRoom from './GreenRoom';
+import Channels from './Channels';
 import { AdminPanel, ProfileCard } from './Account';
 import { useAccount } from '../lib/auth';
 import SettingsModal from './SettingsModal';
@@ -34,6 +37,7 @@ import { copyText, cx, dayLabel, formatDuration, formatTime, inviteLink, parseRo
 
 const NAV = [
   { id: 'home', label: 'Ana Sayfa', icon: Home },
+  { id: 'channels', label: 'Kanallar', icon: MessagesSquare },
   { id: 'calendar', label: 'Takvim', icon: CalendarDays },
   { id: 'history', label: 'Geçmiş', icon: History },
   { id: 'people', label: 'Kişiler', icon: Users },
@@ -108,6 +112,24 @@ export default function Dashboard({ onJoin, invite }) {
 
   const ctx = { join, startInstant, createLaterLink, quickCall, setView, openSchedule: setScheduleOpen };
 
+  // Komut paleti (Ctrl+K) komutları
+  const cmdRef = useRef({});
+  cmdRef.current = {
+    nav: (d) => setView(d.view),
+    instant: () => startInstant(),
+    audio: () => startInstant({ audioOnly: true, title: 'Sesli oda' }),
+    later: () => createLaterLink(),
+    schedule: () => setScheduleOpen({}),
+    settings: () => setShowSettings('general'),
+    account: () => setShowSettings('account'),
+    joinCode: (d) => join({ roomId: d.roomId, title: `Oda: ${d.roomId}` }),
+  };
+  useEffect(() => {
+    const onCmd = (e) => cmdRef.current[e.detail?.name]?.(e.detail);
+    window.addEventListener('geams:command', onCmd);
+    return () => window.removeEventListener('geams:command', onCmd);
+  }, []);
+
   return (
     <div className="flex h-full flex-col-reverse md:flex-row">
       {/* ── Teams tarzı sol menü (mobilde alt bar) ── */}
@@ -123,7 +145,7 @@ export default function Dashboard({ onJoin, invite }) {
         ))}
         <div className="hidden flex-1 md:block" />
         <RailButton onClick={() => setShowSettings('general')} icon={Settings} label="Ayarlar" />
-        <div className="md:mt-2 xl:hidden">
+        <div className="min-w-0 flex-1 md:mt-2 md:flex-none xl:hidden">
           <ProfileCard compact onOpenAccount={() => setShowSettings('account')} />
         </div>
         <div className="mt-2 hidden xl:block">
@@ -131,12 +153,13 @@ export default function Dashboard({ onJoin, invite }) {
         </div>
       </nav>
 
-      <main className="thin-scroll min-h-0 flex-1 overflow-y-auto">
+      <main className={cx('thin-scroll min-h-0 flex-1', view === 'channels' ? 'overflow-hidden' : 'overflow-y-auto')}>
         {view === 'home' && <HomeView ctx={ctx} invite={invite} nameRef={nameRef} />}
         {view === 'calendar' && <CalendarView ctx={ctx} />}
         {view === 'history' && <HistoryView ctx={ctx} />}
         {view === 'people' && <PeopleView ctx={ctx} />}
         {view === 'admin' && <AdminPanel />}
+        {view === 'channels' && <Channels />}
       </main>
 
       {showSettings && <SettingsModal initialTab={showSettings} onClose={() => setShowSettings(null)} />}
@@ -166,7 +189,7 @@ function RailButton({ active, onClick, icon: Icon, label }) {
       onClick={onClick}
       title={label}
       className={cx(
-        'relative flex w-16 flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition xl:w-full xl:flex-row xl:gap-3 xl:px-2 xl:py-1.5 xl:text-sm',
+        'relative flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] transition md:w-16 md:flex-none md:py-2 md:text-[11px] xl:w-full xl:flex-row xl:gap-3 xl:px-2 xl:py-1.5 xl:text-sm',
         active ? 'text-meet-blue' : 'text-white/55 hover:bg-white/5 hover:text-white',
       )}
     >
@@ -174,7 +197,7 @@ function RailButton({ active, onClick, icon: Icon, label }) {
       <span className={cx('flex h-8 w-12 shrink-0 items-center justify-center rounded-full transition xl:w-9 xl:rounded-lg', active && 'bg-meet-accent/20')}>
         <Icon size={21} />
       </span>
-      {label}
+      <span className="max-w-full truncate">{label}</span>
     </button>
   );
 }
@@ -225,7 +248,18 @@ function HomeView({ ctx, invite, nameRef }) {
           </h1>
           <p className="mt-1 text-white/60">{firstName ? 'Ekibinle buluşmaya hazır mısın?' : 'Başlamadan önce adını yaz, ekibin seni tanısın.'}</p>
         </div>
-        <div className="flex items-center gap-4 self-start rounded-2xl border border-white/5 bg-meet-surface px-5 py-3 lg:self-auto">
+        <div className="flex items-center gap-3 self-start lg:self-auto">
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event('geams:palette'))}
+          className="flex items-center gap-2 rounded-xl border border-white/10 bg-meet-surface px-3 py-2.5 text-sm text-white/55 transition hover:border-white/25 hover:text-white"
+          title="Komut paleti (Ctrl+K)"
+        >
+          <Search size={16} />
+          <span className="hidden sm:inline">Komut ara</span>
+          <kbd className="hidden rounded border border-white/15 px-1.5 font-mono text-[11px] sm:inline">Ctrl K</kbd>
+        </button>
+        <div className="flex items-center gap-4 rounded-2xl border border-white/5 bg-meet-surface px-5 py-3">
           <Clock3 size={22} className="text-meet-blue" />
           <div>
             <div className="font-mono text-3xl tabular-nums tracking-tight text-white">
@@ -234,6 +268,7 @@ function HomeView({ ctx, invite, nameRef }) {
             </div>
             <div className="text-xs text-white/50">{now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'short' })}</div>
           </div>
+        </div>
         </div>
       </header>
 

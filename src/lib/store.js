@@ -18,6 +18,18 @@ export function createStore(key, defaults) {
     }
   };
   persist();
+  // Aynı tarayıcının diğer sekmelerinde yapılan değişiklikleri canlı al.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key !== key || e.newValue == null) return;
+      try {
+        state = JSON.parse(e.newValue);
+        listeners.forEach((l) => l());
+      } catch {
+        /* yoksay */
+      }
+    });
+  }
   return {
     get: () => state,
     set(next) {
@@ -108,3 +120,26 @@ export const TEAM = [
   { id: 'burak', name: 'Burak Çelik', role: 'QA Mühendisi', status: 'meeting' },
   { id: 'selin', name: 'Selin Arslan', role: 'Pazarlama', status: 'busy' },
 ];
+
+// ───────────── Ekip kanalları ─────────────
+const welcome = (channelId, text, minutesAgo) => ({
+  id: `seed-${channelId}`,
+  authorId: 'bot',
+  authorName: 'Geams',
+  text,
+  ts: Date.now() - minutesAgo * 60000,
+  reactions: {},
+});
+
+export const channelsStore = createStore('geams.channels.v1', () => ({
+  channels: [
+    { id: 'genel', name: 'genel', desc: 'Duyurular ve ekip geneli sohbet', createdAt: Date.now() },
+    { id: 'projeler', name: 'projeler', desc: 'Proje güncellemeleri ve teslim tarihleri', createdAt: Date.now() },
+    { id: 'rastgele', name: 'rastgele', desc: 'Kahve molası sohbetleri ☕', createdAt: Date.now() },
+  ],
+  messages: {
+    genel: [welcome('genel', "#genel kanalına hoş geldiniz! 👋 Ekip duyuruları burada paylaşılır.", 120)],
+    projeler: [welcome('projeler', 'Proje güncellemelerinizi bu kanala yazın. Toplantı linklerini de paylaşabilirsiniz.', 90)],
+    rastgele: [welcome('rastgele', 'İş dışı her şey için burası 🎉', 60)],
+  },
+}));
