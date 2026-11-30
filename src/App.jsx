@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import Dashboard from './components/Dashboard';
 import Room from './components/Room';
 import Summary from './components/Summary';
+import AuthScreen from './components/AuthScreen';
+import { ensureDefaultAdmin, useAccount } from './lib/auth';
 import { Toaster } from './components/ui';
 import { applyAccent, settingsStore, useStore } from './lib/store';
 import { localMedia } from './lib/localMedia';
 import { sanitizeRoomId } from './lib/room';
 import { readModeFromUrl, readRoomFromUrl, setRoomInUrl } from './lib/utils';
 
-// Akış:  1) Ana Menü (Dashboard + Green Room)  →  2) Toplantı  →  3) Özet
+// Akış:  0) Giriş / Kayıt  →  1) Ana Menü (Dashboard + Green Room)  →  2) Toplantı  →  3) Özet
 export default function App() {
   const settings = useStore(settingsStore);
+  const account = useAccount();
+  const [authReady, setAuthReady] = useState(false);
   const [phase, setPhase] = useState('dashboard'); // 'dashboard' | 'room' | 'summary'
   const [config, setConfig] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -21,10 +25,22 @@ export default function App() {
 
   useEffect(() => applyAccent(settings.accent), [settings.accent]);
 
-  // Kamera/mikrofon uygulama açılır açılmaz Green Room için başlatılır.
+  // İlk açılışta kullanıcı listesi boşsa admin/admin hesabını oluştur.
   useEffect(() => {
-    localMedia.init();
+    ensureDefaultAdmin().finally(() => setAuthReady(true));
   }, []);
+
+  // Kamera/mikrofon yalnızca oturum açıkken (Green Room için) çalışır.
+  const signedIn = !!account;
+  useEffect(() => {
+    if (signedIn) {
+      localMedia.init();
+    } else {
+      localMedia.shutdown();
+      setPhase('dashboard');
+      setConfig(null);
+    }
+  }, [signedIn]);
 
   const join = ({ roomId, title, audioOnly }) => {
     setConfig({ roomId, title: title || 'Toplantı', audioOnly: !!audioOnly, name: settings.name.trim(), joinedAt: Date.now() });
@@ -32,7 +48,11 @@ export default function App() {
   };
 
   let content;
-  if (phase === 'room' && config) {
+  if (!authReady) {
+    content = null;
+  } else if (!account) {
+    content = <AuthScreen invite={invite} />;
+  } else if (phase === 'room' && config) {
     content = (
       <Room
         key={config.roomId + config.joinedAt}

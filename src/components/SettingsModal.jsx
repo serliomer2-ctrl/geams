@@ -1,4 +1,6 @@
-import { Bell, BellOff, Check, MonitorPlay, Palette, Play } from 'lucide-react';
+import { useState } from 'react';
+import { Bell, BellOff, Check, MonitorPlay, Palette, Play, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { AccountSecurity } from './Account';
 import { localMedia, useLocalMedia } from '../lib/localMedia';
 import { ACCENTS, settingsStore, updateSettings, useStore } from '../lib/store';
 import { QUALITY, getAudioContext, playChime } from '../lib/media';
@@ -23,13 +25,35 @@ function Section({ icon: Icon, title, desc, children }) {
   );
 }
 
-export default function SettingsModal({ onClose, showBackground = false }) {
+export default function SettingsModal({ onClose, showBackground = false, initialTab = 'general' }) {
   const s = useStore(settingsStore);
   const lm = useLocalMedia();
   const res = lm.camTrack?.getSettings?.();
+  const [tab, setTab] = useState(initialTab);
 
   return (
     <Modal title="Ayarlar" onClose={onClose} footer={<Btn onClick={onClose}>Tamam</Btn>}>
+      <div className="mb-5 flex gap-1 rounded-xl bg-black/25 p-1" role="tablist">
+        {[
+          ['general', 'Genel', SlidersHorizontal],
+          ['account', 'Hesap & Güvenlik', ShieldCheck],
+        ].map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={cx('flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm transition', tab === id ? 'bg-white/10 text-white' : 'text-white/55 hover:text-white')}
+          >
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'account' ? (
+        <AccountSecurity />
+      ) : (
+      <>
       <Section icon={MonitorPlay} title="Video kalitesi" desc="Kameradan istenen çözünürlük (getUserMedia kısıtlaması). Toplantı sırasında da anında uygulanır.">
         <div className="grid gap-2 sm:grid-cols-2">
           {Object.entries(QUALITY).map(([k, q]) => (
@@ -98,6 +122,8 @@ export default function SettingsModal({ onClose, showBackground = false }) {
           ))}
         </div>
       </Section>
+      </>
+      )}
     </Modal>
   );
 }

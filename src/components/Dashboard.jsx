@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  Shield,
   Star,
   Trash2,
   Users,
@@ -21,6 +22,8 @@ import {
   VideoIcon,
 } from 'lucide-react';
 import GreenRoom from './GreenRoom';
+import { AdminPanel, ProfileCard } from './Account';
+import { useAccount } from '../lib/auth';
 import SettingsModal from './SettingsModal';
 import { Avatar } from './Media';
 import { Btn, Card, Modal, inputCls, toast } from './ui';
@@ -60,8 +63,14 @@ function StatusDot({ status, className }) {
 // ════════════════════════════════════════════════════════════════
 export default function Dashboard({ onJoin, invite }) {
   const settings = useStore(settingsStore);
+  const account = useAccount();
   const [view, setView] = useState('home');
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(null); // null | 'general' | 'account'
+  const nav = account?.role === 'admin' ? [...NAV, { id: 'admin', label: 'Yönetim', icon: Shield }] : NAV;
+
+  useEffect(() => {
+    if (view === 'admin' && account?.role !== 'admin') setView('home');
+  }, [view, account]);
   const [laterLink, setLaterLink] = useState(null);
   const [scheduleOpen, setScheduleOpen] = useState(null); // varsayılan değerlerle takvim formu
   const nameRef = useRef(null);
@@ -102,15 +111,24 @@ export default function Dashboard({ onJoin, invite }) {
   return (
     <div className="flex h-full flex-col-reverse md:flex-row">
       {/* ── Teams tarzı sol menü (mobilde alt bar) ── */}
-      <nav className="flex shrink-0 items-center justify-around border-t border-white/5 bg-[#0b0c0d] px-1 py-1 md:w-[76px] md:flex-col md:justify-start md:gap-1 md:border-r md:border-t-0 md:py-3">
-        <div className="mb-3 hidden h-10 w-10 items-center justify-center rounded-xl bg-meet-accent md:flex" title="Geams">
-          <VideoIcon size={20} className="text-white" />
+      <nav className="flex shrink-0 items-center justify-around border-t border-white/5 bg-[#0b0c0d] px-1 py-1 md:w-[76px] md:flex-col md:justify-start md:gap-1 md:border-r md:border-t-0 md:py-3 xl:w-60 xl:items-stretch xl:px-3">
+        <div className="mb-3 hidden items-center gap-2.5 md:flex xl:px-2">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-meet-accent" title="Geams">
+            <VideoIcon size={20} className="text-white" />
+          </span>
+          <span className="hidden text-lg font-medium text-white xl:inline">Geams</span>
         </div>
-        {NAV.map((n) => (
+        {nav.map((n) => (
           <RailButton key={n.id} active={view === n.id} onClick={() => setView(n.id)} icon={n.icon} label={n.label} />
         ))}
         <div className="hidden flex-1 md:block" />
-        <RailButton onClick={() => setShowSettings(true)} icon={Settings} label="Ayarlar" />
+        <RailButton onClick={() => setShowSettings('general')} icon={Settings} label="Ayarlar" />
+        <div className="md:mt-2 xl:hidden">
+          <ProfileCard compact onOpenAccount={() => setShowSettings('account')} />
+        </div>
+        <div className="mt-2 hidden xl:block">
+          <ProfileCard onOpenAccount={() => setShowSettings('account')} />
+        </div>
       </nav>
 
       <main className="thin-scroll min-h-0 flex-1 overflow-y-auto">
@@ -118,9 +136,10 @@ export default function Dashboard({ onJoin, invite }) {
         {view === 'calendar' && <CalendarView ctx={ctx} />}
         {view === 'history' && <HistoryView ctx={ctx} />}
         {view === 'people' && <PeopleView ctx={ctx} />}
+        {view === 'admin' && <AdminPanel />}
       </main>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsModal initialTab={showSettings} onClose={() => setShowSettings(null)} />}
       {laterLink && (
         <LaterLinkModal
           data={laterLink}
@@ -147,12 +166,12 @@ function RailButton({ active, onClick, icon: Icon, label }) {
       onClick={onClick}
       title={label}
       className={cx(
-        'relative flex w-16 flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition',
+        'relative flex w-16 flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition xl:w-full xl:flex-row xl:gap-3 xl:px-2 xl:py-1.5 xl:text-sm',
         active ? 'text-meet-blue' : 'text-white/55 hover:bg-white/5 hover:text-white',
       )}
     >
-      {active && <span className="absolute left-0 top-1/2 hidden h-8 w-[3px] -translate-y-1/2 rounded-r bg-meet-accent md:block" />}
-      <span className={cx('flex h-8 w-12 items-center justify-center rounded-full transition', active && 'bg-meet-accent/20')}>
+      {active && <span className="absolute left-0 top-1/2 hidden h-8 w-[3px] -translate-y-1/2 rounded-r bg-meet-accent md:block xl:-left-3" />}
+      <span className={cx('flex h-8 w-12 shrink-0 items-center justify-center rounded-full transition xl:w-9 xl:rounded-lg', active && 'bg-meet-accent/20')}>
         <Icon size={21} />
       </span>
       {label}

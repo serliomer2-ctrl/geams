@@ -215,6 +215,19 @@ class LocalMedia {
     this._set({ engine: this.processor.engine });
   }
 
+  /** Çıkış yapıldığında kamerayı/mikrofonu tamamen bırak. */
+  shutdown() {
+    return this._queue(async () => {
+      stopTrack(this.state.micTrack);
+      stopTrack(this.state.camTrack);
+      this.processor?.stop();
+      this.processor = null;
+      this._inited = false;
+      const s = settingsStore.get();
+      this._set({ ready: false, micTrack: null, camTrack: null, micOn: s.micOn, camOn: s.camOn, audioError: null, videoError: null, engine: 'none' });
+    });
+  }
+
   /** Mevcut ham kamera çözünürlüğü (ayarlarda göstermek için). */
   resolution() {
     const s = this.state.camTrack?.getSettings?.();
