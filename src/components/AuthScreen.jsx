@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, LogIn, ShieldCheck, User, UserPlus, UserRound, VideoIcon } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, KeyRound, Loader2, LogIn, ShieldCheck, User, UserPlus, UserRound, VideoIcon } from 'lucide-react';
 import { authConfigStore, login, loginGuest, register } from '../lib/auth';
 import { useStore } from '../lib/store';
 import { cx } from '../lib/utils';
@@ -173,13 +173,6 @@ export default function AuthScreen({ invite }) {
               </Field>
               {error && <ErrorBox>{error}</ErrorBox>}
               <SubmitButton busy={busy}>Giriş Yap</SubmitButton>
-              <div className="flex items-start gap-2.5 rounded-xl border border-sky-300/20 bg-sky-400/10 px-3.5 py-2.5 text-xs text-sky-100/90">
-                <Info size={15} className="mt-0.5 shrink-0 text-sky-300" />
-                <span>
-                  Varsayılan Yönetici Girişi: Kullanıcı Adı: <code className="rounded bg-black/30 px-1 font-mono">admin</code> | Şifre:{' '}
-                  <code className="rounded bg-black/30 px-1 font-mono">admin</code>
-                </span>
-              </div>
             </form>
           ) : (
             <form onSubmit={onRegister} className="space-y-4" noValidate>
